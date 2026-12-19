@@ -98,6 +98,38 @@ run_reg "test_lexer" 0
 run_reg "test_parser" 0
 run_reg "test_kuant" 0
 
+cat > "$TDIR/test_kaydir.zr" <<'Z'
+fonk b32 ana()
+    eger (1 // 4) != 16
+        dondur 1
+    son
+    eger (u(255) \\ 4) != 15
+        dondur 2
+    son
+    neg: b64 = 0 - 16
+    eger (i(neg) \\ 2) != (0 - 4)
+        dondur 3
+    son
+    eger (u(neg) \\ 60) != 15
+        dondur 4
+    son
+    b1: b64 = 128
+    eger (i(b1 // 56) \\ 56) != (0 - 128)
+        dondur 5
+    son
+    b2: b64 = 32768
+    eger (i(b2 // 48) \\ 48) != (0 - 32768)
+        dondur 6
+    son
+    b4: b64 = 2147483648
+    eger (i(b4 // 32) \\ 32) != (0 - 2147483648)
+        dondur 7
+    son
+    dondur 0
+son
+Z
+run_mod_pos "test_kaydir" "$TDIR/test_kaydir.zr"
+
 echo "--- 2) Modul sistemi pozitif testleri ---"
 mkdir -p "$TDIR/a" "$TDIR/b" "$TDIR/alt"
 

@@ -71,8 +71,9 @@ volatile/atomik/inline-asm | Faz 5 kilitli: Linear Scan IR, RAX/RDX çoklu dön�
 7. test_hepsi.sh (PASS=31 FAIL=0) + GitHub main senkronizasyonu
 
 ### Yapılacaklar (sıralı)
-1. Kisa temizlik: test_kaydir'i test_hepsi.sh'e ekle, (opsiyonel) MIT LICENSE ekle, kuant.zr + ZERA.md commit/push
+1. [TAMAM] Kisa temizlik: test_kaydir test_hepsi.sh icine eklendi (PASS=32 FAIL=0), MIT LICENSE ve ZERA.md kaydedildi
 2. core/kuant.zr v1 paketleyici (grup_kodla): disaridan *BTablo (Secenek A), is_mi (gerekirse Kuant_Bayrak.ISARETLI=8), en yakin +b giris, maliyet tabanli aykiri eleme (12K vs N*delta), 256->32 acgozlu bol/birlestir (18 aykiri / 224B baslik esigi), HAM geri donus, ayri tampon API + round-trip testi
 3. Kuant v1.5/v2 (opsiyonel): ayri tablo_kur, ZERA sihirli baytli dosya kabi, gerekirse artik_taban veya FP16/BF16 kayipli kip
 4. Faz 5 (her adimda test_hepsi.sh): RAX/RDX coklu donus + hata temsili -> saf CTFE + .rodata -> Linear Scan IR -> IEEE-754 k32/k64 + AI dusuk bit -> kalan C kararlari (struct-by-value, widen, volatile/atomik/inline-asm)
 5. Faz 6 (AI/GEMM): i-k-j + fused Kuant matvec olcumu -> enc.zr SIMD (SSE2/AVX2) -> hibrit satir+bloklama + cok cekirdek (clone/futex) -> gerekirse disk streaming icin cift tamponlu asenkron I/O
+- [TEMIZLIK] test_kaydir kalici olarak test_hepsi.sh icine eklendi (PASS=32 FAIL=0); MIT LICENSE dogrulandi/eklendi
