@@ -19,7 +19,7 @@ durum değişikliği → `sed -i` (tek satır). Tam yeniden yazım YOK.
 - Faz 1: io.zr TAMAM (ac/oku/yaz/kapat/uzunluk_sifira/yol_sifirli; izin param)
 - Faz 1: core/io.zr, core/string.zr, core/memory.zr TAMAM
 - Faz 4: compiler/lexer.zr, compiler/parser.zr, compiler/enc.zr, compiler/elf.zr, compiler/codegen.zr, compiler/zera.zr TAMAM (zera-bin-f5, self-host sabit nokta)
-- Hedef: Faz 4 + Kuant v1 TAMAM (zera-bin-f5, PASS=32) → sıradaki: Kuant v1.5 veya Faz 5
+- Hedef: Faz 4 + Kuant v1 + Faz 5/1 RAX/RDX TAMAM (zera-bin-f6, PASS=46) → sıradaki: saf CTFE + .rodata
 
 ## Derleyici dersleri (elf.zr / compiler.zr birim test listesi)
 1. Modül dönüşümünde tanım envanteri (Tok/ARGREGS/R8-R15 kaybı)
@@ -57,7 +57,6 @@ volatile/atomik/inline-asm | Faz 5 kilitli: Linear Scan IR, RAX/RDX çoklu dön�
 - [FAZ-4] zera-bin-f5 bootstrap sabit nokta (118264B): kök-göreli ekle [ad =] "yol", -kok <dizin>, aynı dosya adlı modül ayrımı, 5 sembol türünde zorunlu umumi/mahrem denetimi, global fallback temizliği; 5 regresyon + modül pozitif/negatif + döngüsel ekle testleri yeşil
 - [FAZ-4/KUANT] core/kuant.zr + test_kuant.zr eklendi (zera-bin-f5 ile Kuant v1 OK!, exit=0): BTablo (16B, B8_U/B16_U/B32_U/B64_U), GrupTanim (32B), 12B aykırı çifti, ham kip, kayıplı kip, negatif taban, 1/2/4B işaretli artık, tek sayılı grup dolgu ve sınır red testleri geçti
 - [BIT-KAYDIR] Mevcut // (shl) ve \\ (u()->shr, i()->sar) dogrulandi (test_kaydir=0); <</>> takma adi eklenmeyecek. core/kuant.zr bolmeleri ve artik_isaretli_oku // ve \\ ile sadelestirildi; test_hepsi.sh PASS=31 FAIL=0
-- [REPO] GitHub main senkron (https://github.com/fktybg/Zera.git), .gitignore ve test_hepsi.sh yayinda
 
 ## Sıralı yol haritası (19 Ara 2026)
 ### Tamamlanan
@@ -73,8 +72,8 @@ volatile/atomik/inline-asm | Faz 5 kilitli: Linear Scan IR, RAX/RDX çoklu dön�
 1. [TAMAM] Kisa temizlik: test_kaydir test_hepsi.sh icine eklendi (PASS=32 FAIL=0), MIT LICENSE ve ZERA.md kaydedildi
 2. [TAMAM] core/kuant.zr v1 paketleyici (KodTampon, grup_kodla, 256->32 veri_paketle) ve round-trip testleri (test_hepsi.sh PASS=32 FAIL=0)
 3. Kuant v1.5/v2 (opsiyonel): ayri tablo_kur, ZERA sihirli baytli dosya kabi, gerekirse artik_taban veya FP16/BF16 kayipli kip
-4. Faz 5 (her adimda test_hepsi.sh): RAX/RDX coklu donus + hata temsili -> saf CTFE + .rodata -> Linear Scan IR -> IEEE-754 k32/k64 + AI dusuk bit -> kalan C kararlari (struct-by-value, widen, volatile/atomik/inline-asm)
+4. Faz 5 (her adimda test_hepsi.sh): [TAMAM] RAX/RDX coklu donus + hata temsili (zera-bin-f6, PASS=46) -> saf CTFE + .rodata -> Linear Scan IR -> IEEE-754 k32/k64 + AI dusuk bit -> kalan C kararlari (struct-by-value, widen, volatile/atomik/inline-asm)
 5. Faz 6 (AI/GEMM): i-k-j + fused Kuant matvec olcumu -> enc.zr SIMD (SSE2/AVX2) -> hibrit satir+bloklama + cok cekirdek (clone/futex) -> gerekirse disk streaming icin cift tamponlu asenkron I/O
 - [TEMIZLIK] test_kaydir kalici olarak test_hepsi.sh icine eklendi (PASS=32 FAIL=0); MIT LICENSE dogrulandi/eklendi
 - [FAZ-4/KUANT] grup_kodla + KodTampon + 256->32 veri_paketle eklendi (is_mi param, 2 adimli inlier taban, 12K vs N*delta, isaretsiz kayipsiz HAM geri donus, en yakin giris); test_kuant.zr round-trip/sinir testleri ve test_hepsi.sh PASS=32 FAIL=0
-- [KURAL] Git push islemleri her adim/faz sonunda tek seferde yapilacak
+- [FAZ-5/RAX-RDX] fonk (T1, T2) / dondur e1, e2 / v, e = f(...) + v: T1, e: T2 = f(...) + '_' atlama eklendi; sessiz hata yutma engeli ve dis modul ret_yapi/ret2_yapi mahrem sizinti denetimi kapatildi; zera-bin-f6 self-host sabit nokta (127167B), test_hepsi.sh PASS=46 FAIL=0

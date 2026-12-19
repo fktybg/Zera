@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-ZERA_BIN="${1:-./zera-bin-f5}"
+ZERA_BIN="${1:-./zera-bin-f6}"
 KOK="$(pwd)"
 TDIR="$(mktemp -d /tmp/zera_hepsi.XXXXXX)"
 trap 'rm -rf "$TDIR" /tmp/zera_cg_test' EXIT
@@ -305,6 +305,273 @@ run_mod_neg "dis_kaps_gizli" $'ekle l = "sab_lib"\nfonk b64 izinli()\n    dondur
 run_mod_neg "dis_kaps_umumi" $'ekle l = "sab_lib"\nfonk b64 izinli()\n    dondur l.KAPS_UMUMI\nson\nfonk b32 ana()\n    dondur b32(izinli())\nson'
 run_mod_neg "dis_duz_gizli" $'ekle l = "sab_lib"\nfonk b32 ana()\n    dondur b32(l.DUZ_GIZLI)\nson'
 run_mod_neg "ic_yanlis_fonk" $'sabit S[izinli] = 9\nfonk b64 izinli()\n    dondur S\nson\nfonk b32 ana()\n    dondur b32(S)\nson'
+
+echo "--- 4) Coklu donus (RAX/RDX) testleri ---"
+CD_DIR="$TDIR/cd"
+mkdir -p "$CD_DIR"
+
+cat > "$CD_DIR/yardim.zr" <<'Z'
+umumi yapi GizliKutu
+    deger: b64
+son
+
+mahrem yapi IcKutu
+    x: b64
+son
+
+umumi fonk (b64, b32) dis_bol(a: b64, b: b64)
+    eger b == 0
+        dondur 0, 1
+    son
+    q: b64 = u(a) / u(b)
+    dondur q, 0
+son
+
+mahrem fonk (b64, b32) ic_cift(x: b64)
+    dondur x + 1, 2
+son
+
+umumi fonk (*IcKutu, b32) sizinti_ret2()
+    dondur bos, 0
+son
+
+umumi fonk (b32, *IcKutu) sizinti_ret2_ikinci()
+    dondur 0, bos
+son
+
+umumi fonk *IcKutu sizinti_ret1()
+    dondur bos
+son
+Z
+
+cat > "$CD_DIR/test_coklu_donus.zr" <<'Z'
+ekle y = "yardim"
+
+mahrem g_q: b64 = 0
+mahrem g_err: b32 = 0
+
+umumi yapi Kutu
+    a: b64
+    kod: b32
+son
+
+mahrem fonk (b64, b32) bol_guvenli(a: b64, b: b64)
+    eger b == 0
+        dondur 0, 1
+    son
+    q: b64 = u(a) / u(b)
+    r: b64 = u(a) - q * u(b)
+    eger r == 0
+        dondur q, 0
+    son
+    dondur q, 2
+son
+
+mahrem fonk (b8, b16) dar_don(x: b64)
+    dondur x, x + 0x10000
+son
+
+mahrem fonk (*Kutu, b32) kutu_al(v: b64)
+    eger v == 0
+        dondur bos, 9
+    son
+    k: *Kutu = yeni Kutu
+    k.a = v
+    k.kod = 7
+    dondur k, 0
+son
+
+mahrem fonk (b64, b32) yedi_arg(a: b64, b: b64, c: b64, d: b64, e: b64, f: b64, g: b64)
+    dondur a + b + c + d + e + f + g, g - a
+son
+
+mahrem fonk (b64, b32) param_ez_test(p1: b64, p2: b32)
+    p1, p2 = bol_guvenli(p1, 4)
+    dondur p1, p2
+son
+
+mahrem fonk (b64, b32) rec_say(n: b64)
+    eger n == 0
+        dondur 0, 0
+    son
+    t, adim = rec_say(n - 1)
+    dondur t + n, adim + 1
+son
+
+mahrem fonk (b64, b32) erken_dongu(lim: b64)
+    i: b64 = 0
+    dongu
+        eger i == lim
+            dondur i * 3, 5
+        son
+        i = i + 1
+    son
+son
+
+mahrem fonk (b64, b32) ortuk_sifir()
+    x: b64 = 123
+son
+
+mahrem fonk b32 tek_don()
+    dondur 77
+son
+
+mahrem fonk b32 ana()
+    -- 1) Cikarimli yeni degiskenler + erken donus
+    q, e = bol_guvenli(20, 5)
+    eger q != 4 veya e != 0
+        dondur 1
+    son
+    q2, e2 = bol_guvenli(20, 0)
+    eger q2 != 0 veya e2 != 1
+        dondur 2
+    son
+    q3, e3 = bol_guvenli(22, 5)
+    eger q3 != 4 veya e3 != 2
+        dondur 3
+    son
+
+    -- 2) Acik tipli cift bildirim
+    q4: b64, e4: b32 = bol_guvenli(42, 6)
+    eger q4 != 7 veya e4 != 0
+        dondur 4
+    son
+
+    -- 3) '_' ile atlama (cikarimli ve acik tipli)
+    q5, _ = bol_guvenli(100, 7)
+    eger q5 != 14
+        dondur 5
+    son
+    _, e5 = bol_guvenli(100, 0)
+    eger e5 != 1
+        dondur 6
+    son
+    _, _ = bol_guvenli(10, 2)
+    q6: b64, _: b32 = bol_guvenli(15, 4)
+    eger q6 != 3
+        dondur 7
+    son
+
+    -- 4) b8/b16 donus maskeleme
+    m1, m2 = dar_don(0x123456)
+    eger m1 != 0x56 veya m2 != 0x3456
+        dondur 8
+    son
+
+    -- 5) Pointer + hata kodu ve mevcut degisken guncelleme
+    kp, ke = kutu_al(99)
+    eger ke != 0 veya kp == bos veya kp.a != 99 veya kp.kod != 7
+        dondur 9
+    son
+    kp.a, kp.kod = bol_guvenli(35, 6)
+    eger kp.a != 5 veya kp.kod != 2
+        dondur 10
+    son
+    birak kp
+    kp, ke = kutu_al(0)
+    eger ke != 9 veya kp != bos
+        dondur 11
+    son
+
+    -- 6) Global hedefler
+    g_q, g_err = bol_guvenli(50, 0)
+    eger g_q != 0 veya g_err != 1
+        dondur 12
+    son
+    g_q, g_err = bol_guvenli(50, 10)
+    eger g_q != 5 veya g_err != 0
+        dondur 13
+    son
+
+    -- 7) >6 parametre + parametre yuvasina yazma
+    ys, yf = yedi_arg(1, 2, 3, 4, 5, 6, 7)
+    eger ys != 28 veya yf != 6
+        dondur 14
+    son
+    pp, pe = param_ez_test(29, 0)
+    eger pp != 7 veya pe != 2
+        dondur 15
+    son
+
+    -- 8) Ozyineleme + dongu ici erken donus + ortuk (0, 0)
+    rt, ra = rec_say(10)
+    eger rt != 55 veya ra != 10
+        dondur 16
+    son
+    et, ee = erken_dongu(6)
+    eger et != 18 veya ee != 5
+        dondur 17
+    son
+    oz1, oz2 = ortuk_sifir()
+    eger oz1 != 0 veya oz2 != 0
+        dondur 18
+    son
+
+    -- 9) Capraz modul cift donus
+    dq, de = y.dis_bol(81, 9)
+    eger dq != 9 veya de != 0
+        dondur 19
+    son
+    dq, de = y.dis_bol(81, 0)
+    eger dq != 0 veya de != 1
+        dondur 20
+    son
+
+    -- 10) Tek donuslu fonksiyon regresyonu
+    eger tek_don() != 77
+        dondur 21
+    son
+
+    dondur 0
+son
+Z
+
+if err=$("$ZERA_BIN" -kok "$CD_DIR" "$CD_DIR/test_coklu_donus.zr" -o "$CD_DIR/test_cd" 2>&1); then
+  "$CD_DIR/test_cd" >/dev/null 2>&1
+  rc=$?
+  if [[ "$rc" -eq 0 ]]; then
+    ok "poz_coklu_donus"
+  else
+    fail "poz_coklu_donus" "cikis kodu=$rc (beklenen 0)"
+  fi
+else
+  fail "poz_coklu_donus" "derleme hatasi: $(echo "$err" | tail -n 1)"
+fi
+
+run_cd_neg() {
+  local name="$1"
+  local body="$2"
+  local expected="$3"
+  local src_f="$CD_DIR/neg_${name}.zr"
+  local out_f="$CD_DIR/neg_${name}"
+  local err_f="$CD_DIR/neg_${name}.err"
+  printf "%s\n" "$body" > "$src_f"
+  if "$ZERA_BIN" -kok "$CD_DIR" "$src_f" -o "$out_f" >/dev/null 2>"$err_f"; then
+    fail "$name" "derleme hatasi bekleniyordu"
+  else
+    local line
+    line="$(head -n 1 "$err_f")"
+    if [[ -n "$expected" && "$line" != *"$expected"* ]]; then
+      fail "$name" "yanlis hata: $line (beklenen: $expected)"
+    else
+      ok "$name"
+    fi
+  fi
+}
+
+run_cd_neg "cd_tek_hedef_atama" $'mahrem fonk (b64, b32) f()\n    dondur 1, 2\nson\nmahrem fonk b32 ana()\n    x = f()\n    dondur 0\nson' "cift donuslu fonksiyon iki hedefe atanmali"
+run_cd_neg "cd_deyim_yutma" $'mahrem fonk (b64, b32) f()\n    dondur 1, 2\nson\nmahrem fonk b32 ana()\n    f()\n    dondur 0\nson' "cift donuslu fonksiyon iki hedefe atanmali"
+run_cd_neg "cd_ifade_yutma" $'mahrem fonk (b64, b32) f()\n    dondur 1, 2\nson\nmahrem fonk b32 ana()\n    x: b64 = f() + 1\n    dondur 0\nson' "cift donuslu fonksiyon iki hedefe atanmali"
+run_cd_neg "cd_tek_donuslu_cift_atama" $'mahrem fonk b64 f()\n    dondur 1\nson\nmahrem fonk b32 ana()\n    a, b = f()\n    dondur 0\nson' "fonksiyon tek deger donduruyor"
+run_cd_neg "cd_tek_fonda_cift_dondur" $'mahrem fonk b64 f()\n    dondur 1, 2\nson\nmahrem fonk b32 ana()\n    dondur 0\nson' "tek donuslu fonksiyondan 2 deger dondurulemez"
+run_cd_neg "cd_cift_fonda_tek_dondur" $'mahrem fonk (b64, b32) f()\n    dondur 1\nson\nmahrem fonk b32 ana()\n    dondur 0\nson' "bu fonksiyon 2 deger dondurmeli"
+run_cd_neg "cd_uc_dondur" $'mahrem fonk (b64, b32) f()\n    dondur 1, 2, 3\nson\nmahrem fonk b32 ana()\n    dondur 0\nson' "en fazla 2 donus degeri desteklenir"
+run_cd_neg "cd_cagri_olmayan_sag" $'mahrem fonk b32 ana()\n    a, b = 10\n    dondur 0\nson' "cift atama sag tarafi fonksiyon cagrisi olmali"
+run_cd_neg "cd_mahrem_cift_fonk" $'ekle y = "yardim"\nmahrem fonk b32 ana()\n    a, b = y.ic_cift(5)\n    dondur 0\nson' "mahrem fonksiyona erisilemez"
+run_cd_neg "cd_mahrem_ret1_tip" $'ekle y = "yardim"\nmahrem fonk b32 ana()\n    p = y.sizinti_ret1()\n    dondur 0\nson' "mahrem donus tipine erisilemez"
+run_cd_neg "cd_mahrem_ret2_tip_ilk" $'ekle y = "yardim"\nmahrem fonk b32 ana()\n    p, e = y.sizinti_ret2()\n    dondur 0\nson' "mahrem donus tipine erisilemez"
+run_cd_neg "cd_mahrem_ret2_tip_ikinci" $'ekle y = "yardim"\nmahrem fonk b32 ana()\n    e, p = y.sizinti_ret2_ikinci()\n    dondur 0\nson' "mahrem donus tipine erisilemez"
+run_cd_neg "cd_fn_ptr_cift" $'mahrem fonk (b64, b32) f()\n    dondur 1, 2\nson\nmahrem fonk b32 ana()\n    fp: *fonk b64(b64) = adres(f)\n    a, b = fp(1)\n    dondur 0\nson' "fonksiyon isaretcisi cift donus v1"
 
 echo "=== OZET: PASS=$PASS FAIL=$FAIL ==="
 [[ "$FAIL" -eq 0 ]]

@@ -879,6 +879,21 @@ fonk *Dugum deyim_coz(p: *Parser)
         ilerlet(p)
         d = dugum_yeni(Dugum_Turu.DUGUM_DONDUR, sat)
         d.sol = ifade_coz(p)
+        eger p.hata != 0
+            dondur bos
+        son
+        eger op1_mi(p.cur, ',') == 1
+            ilerlet(p)
+            d.sag = ifade_coz(p)
+            eger p.hata != 0
+                dondur bos
+            son
+            eger op1_mi(p.cur, ',') == 1
+                m_dn = "en fazla 2 donus degeri desteklenir"
+                hata_ver(p, m_dn, m_dn.uzunluk)
+                dondur bos
+            son
+        son
         dondur d
     son
 
@@ -914,6 +929,39 @@ fonk *Dugum deyim_coz(p: *Parser)
         ilerlet(p)
         ilerlet(p)
         d.sol = tip_coz(p)
+        eger p.hata != 0
+            dondur bos
+        son
+        eger op1_mi(p.cur, ',') == 1
+            ilerlet(p)
+            eger p.cur.tur != lexer.Token_Turu.TANIMLAYICI
+                m_d2 = "ikinci degisken adi bekleniyordu"
+                hata_ver(p, m_d2, m_d2.uzunluk)
+                dondur bos
+            son
+            d2: *Dugum = dugum_yeni(Dugum_Turu.DUGUM_DEGISKEN, p.cur.satir)
+            d2.metin_ptr = p.cur.baslangic
+            d2.metin_uz = p.cur.uzunluk
+            ilerlet(p)
+            m_cl2 = "':' bekleniyordu"
+            bekle_op1(p, ':', m_cl2, m_cl2.uzunluk)
+            eger p.hata != 0
+                dondur bos
+            son
+            d2.sol = tip_coz(p)
+            eger p.hata != 0
+                dondur bos
+            son
+            m_eq2 = "'=' bekleniyordu"
+            bekle_op1(p, '=', m_eq2, m_eq2.uzunluk)
+            eger p.hata != 0
+                dondur bos
+            son
+            d.alt_tur = 2
+            d.ek = d2
+            d.sag = ifade_coz(p)
+            dondur d
+        son
         eger op1_mi(p.cur, '=') == 1
             ilerlet(p)
             d.sag = ifade_coz(p)
@@ -924,6 +972,24 @@ fonk *Dugum deyim_coz(p: *Parser)
     sol = ifade_coz(p)
     eger p.hata != 0
         dondur bos
+    son
+    eger op1_mi(p.cur, ',') == 1
+        ilerlet(p)
+        sol2: *Dugum = ifade_coz(p)
+        eger p.hata != 0
+            dondur bos
+        son
+        m_eq = "'=' bekleniyordu"
+        bekle_op1(p, '=', m_eq, m_eq.uzunluk)
+        eger p.hata != 0
+            dondur bos
+        son
+        d = dugum_yeni(Dugum_Turu.DUGUM_ATAMA, sat)
+        d.alt_tur = 2
+        d.sol = sol
+        d.ek = sol2
+        d.sag = ifade_coz(p)
+        dondur d
     son
     eger op1_mi(p.cur, '=') == 1
         sat = p.cur.satir
@@ -1096,14 +1162,50 @@ son
 fonk *Dugum fonk_coz(p: *Parser, erisim: b32)
     sat: b32 = p.cur.satir
     ilerlet(p)
-    ret_t: *Dugum = tip_coz(p)
-    eger p.hata != 0
-        dondur bos
-    son
-    eger ret_t.tur == Dugum_Turu.DUGUM_TIP_YAPI
-        m_rt = "fonksiyon donus tipi bN veya pointer olmali"
-        hata_ver(p, m_rt, m_rt.uzunluk)
-        dondur bos
+    ret_t: *Dugum = bos
+    eger op1_mi(p.cur, '(') == 1
+        ilerlet(p)
+        ret_t = tip_coz(p)
+        eger p.hata != 0
+            dondur bos
+        son
+        eger ret_t.tur == Dugum_Turu.DUGUM_TIP_YAPI
+            m_rt1 = "fonksiyon donus tipi bN veya pointer olmali"
+            hata_ver(p, m_rt1, m_rt1.uzunluk)
+            dondur bos
+        son
+        m_vrg = "',' bekleniyordu"
+        bekle_op1(p, ',', m_vrg, m_vrg.uzunluk)
+        eger p.hata != 0
+            dondur bos
+        son
+        ret2_t: *Dugum = tip_coz(p)
+        eger p.hata != 0
+            dondur bos
+        son
+        eger ret2_t.tur == Dugum_Turu.DUGUM_TIP_YAPI
+            m_rt2 = "fonksiyon donus tipi bN veya pointer olmali"
+            hata_ver(p, m_rt2, m_rt2.uzunluk)
+            dondur bos
+        son
+        ret2_t.sonraki = bos
+        ret_t.sonraki = ret2_t
+        m_kpr = "')' bekleniyordu"
+        bekle_op1(p, ')', m_kpr, m_kpr.uzunluk)
+        eger p.hata != 0
+            dondur bos
+        son
+    yoksa
+        ret_t = tip_coz(p)
+        eger p.hata != 0
+            dondur bos
+        son
+        eger ret_t.tur == Dugum_Turu.DUGUM_TIP_YAPI
+            m_rt = "fonksiyon donus tipi bN veya pointer olmali"
+            hata_ver(p, m_rt, m_rt.uzunluk)
+            dondur bos
+        son
+        ret_t.sonraki = bos
     son
     eger p.cur.tur != lexer.Token_Turu.TANIMLAYICI
         m_ad = "fonksiyon adi bekleniyordu"
