@@ -1,0 +1,136 @@
+-- compiler/elf.zr — Zera self-hosting ELF64 uretici (NASM/ld kullanmaz)
+
+ekle "compiler/enc"
+ekle "core/io"
+
+sabit ET_EXEC = 2
+sabit EM_X86_64 = 62
+sabit EV_CURRENT = 1
+sabit PT_LOAD = 1
+sabit PF_X = 1
+sabit PF_W = 2
+sabit PF_R = 4
+sabit BASE_VADDR = 4194304
+sabit SAYFA = 4096
+
+umumi yapi Elf_Yerlesim
+    phnum: b64
+    hdrsz: b64
+    d_off: b64
+    text_vaddr: b64
+    data_vaddr: b64
+    entry_vaddr: b64
+son
+
+umumi fonk b32 yerlesim_hesapla(text_uz: b64, data_uz: b64, entry_off: b64, cikti: *Elf_Yerlesim)
+    phnum: b64 = 1
+    eger u(data_uz) > 0
+        phnum = 2
+    son
+    hdrsz = 64 + 56 * phnum
+    d_off: b64 = 0
+    data_vaddr: b64 = 0
+    eger u(data_uz) > 0
+        ham = hdrsz + text_uz + SAYFA - 1
+        d_off = ham - (ham @ 4095)
+        data_vaddr = BASE_VADDR + d_off
+    son
+    cikti.phnum = phnum
+    cikti.hdrsz = hdrsz
+    cikti.d_off = d_off
+    cikti.text_vaddr = BASE_VADDR + hdrsz
+    cikti.data_vaddr = data_vaddr
+    cikti.entry_vaddr = BASE_VADDR + hdrsz + entry_off
+    dondur 0
+son
+
+umumi fonk b32 yama_rip32(text: *enc.Tampon, reloc_off: b64, text_vaddr: b64, hedef_vaddr: b64)
+    fark = i(hedef_vaddr) - i(text_vaddr + reloc_off + 4)
+    enc.yama_i32(text, reloc_off, fark)
+    dondur 0
+son
+
+umumi fonk b32 yama_veri_ptr(data: *enc.Tampon, ptr_off: b64, data_vaddr: b64, hedef_off: b64)
+    enc.yama_b64(data, ptr_off, data_vaddr + hedef_off)
+    dondur 0
+son
+
+fonk b32 phdr_yaz(cikti: *enc.Tampon, tur: b32, bayrak: b32, off: b64, vaddr: b64, dosya_boy: b64, bellek_boy: b64)
+    enc.yaz_b32(cikti, tur)
+    enc.yaz_b32(cikti, bayrak)
+    enc.yaz_b64(cikti, off)
+    enc.yaz_b64(cikti, vaddr)
+    enc.yaz_b64(cikti, vaddr)
+    enc.yaz_b64(cikti, dosya_boy)
+    enc.yaz_b64(cikti, bellek_boy)
+    enc.yaz_b64(cikti, SAYFA)
+    dondur 0
+son
+
+umumi fonk *enc.Tampon elf_olustur(text: *enc.Tampon, data: *enc.Tampon, entry_off: b64)
+    yer: Elf_Yerlesim
+    yerlesim_hesapla(text.uzunluk, data.uzunluk, entry_off, adres(yer))
+
+    toplam_tahmini = yer.hdrsz + text.uzunluk + data.uzunluk + SAYFA
+    cikti = enc.tampon_olustur(toplam_tahmini)
+
+    -- 1. ELF64 Ehdr (64 bayt)
+    enc.yaz_b8(cikti, 127)
+    enc.yaz_b8(cikti, 'E')
+    enc.yaz_b8(cikti, 'L')
+    enc.yaz_b8(cikti, 'F')
+    enc.yaz_b8(cikti, 2)
+    enc.yaz_b8(cikti, 1)
+    enc.yaz_b8(cikti, 1)
+    enc.yaz_b8(cikti, 0)
+    enc.yaz_sifirlar(cikti, 8)
+
+    enc.yaz_b16(cikti, ET_EXEC)
+    enc.yaz_b16(cikti, EM_X86_64)
+    enc.yaz_b32(cikti, EV_CURRENT)
+    enc.yaz_b64(cikti, yer.entry_vaddr)
+    enc.yaz_b64(cikti, 64)
+    enc.yaz_b64(cikti, 0)
+    enc.yaz_b32(cikti, 0)
+    enc.yaz_b16(cikti, 64)
+    enc.yaz_b16(cikti, 56)
+    enc.yaz_b16(cikti, b16(yer.phnum))
+    enc.yaz_b16(cikti, 64)
+    enc.yaz_b16(cikti, 0)
+    enc.yaz_b16(cikti, 0)
+
+    -- 2. PT_LOAD #1: RX (Ehdr + Phdr + .text)
+    rx_boy = yer.hdrsz + text.uzunluk
+    phdr_yaz(cikti, PT_LOAD, PF_R \ PF_X, 0, BASE_VADDR, rx_boy, rx_boy)
+
+    -- 3. PT_LOAD #2: RW (.data varsa sayfa hizali)
+    eger u(data.uzunluk) > 0
+        phdr_yaz(cikti, PT_LOAD, PF_R \ PF_W, yer.d_off, yer.data_vaddr, data.uzunluk, data.uzunluk)
+    son
+
+    -- 4. .text bolumu
+    enc.yaz_baytlar(cikti, text.veri, text.uzunluk)
+
+    -- 5. Sayfa hizalama boslugu + .data bolumu
+    eger u(data.uzunluk) > 0
+        bosluk = yer.d_off - cikti.uzunluk
+        enc.yaz_sifirlar(cikti, bosluk)
+        enc.yaz_baytlar(cikti, data.veri, data.uzunluk)
+    son
+
+    dondur cikti
+son
+
+umumi fonk b64 elf_dosyaya_yaz(yol: *b8, elf_buf: *enc.Tampon)
+    -- 577 = O_WRONLY(1) | O_CREAT(64) | O_TRUNC(512), 493 = 0755 izinleri
+    fd = io.ac(yol, 577, 493)
+    eger i(fd) < 0
+        dondur fd
+    son
+    yazilan = io.yaz(fd, elf_buf.veri, elf_buf.uzunluk)
+    io.kapat(fd)
+    eger u(yazilan) != u(elf_buf.uzunluk)
+        dondur b64(0) - 1
+    son
+    dondur 0
+son

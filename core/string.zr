@@ -1,0 +1,63 @@
+-- core/string.zr — NULL-sonlu ve uzunluk tabanlı *b8 metin işlemleri
+
+umumi fonk b64 esit_mi(a: *b8, b: *b8)
+    i = 0
+    esit = 0
+    dongu
+        eger a[i] != b[i]
+            kir
+        son
+        eger a[i] == 0
+            esit = 1
+            kir
+        son
+        i = i + 1
+    son
+    dondur esit
+son
+
+umumi fonk b64 esit_uzunluk(a: *b8, b: *b8, n: b64)
+    i = 0
+    esit = 1
+    dongu
+        eger i == n
+            kir
+        son
+        eger a[i] != b[i]
+            esit = 0
+            kir
+        son
+        i = i + 1
+    son
+    dondur esit
+son
+
+umumi fonk b64 sayi_yaz(deger: b64, hedef: *b8)
+    gecici = yeni b8[24]
+    n = 0
+    eger deger == 0
+        hedef[0] = 48
+        hedef[1] = 0
+        birak gecici
+        dondur 1
+    son
+    dongu
+        eger deger == 0
+            kir
+        son
+        gecici[n] = 48 + (u(deger) ; 10)
+        n = n + 1
+        deger = u(deger) / 10
+    son
+    i = 0
+    dongu
+        eger i == n
+            kir
+        son
+        hedef[i] = gecici[n - 1 - i]
+        i = i + 1
+    son
+    hedef[n] = 0
+    birak gecici
+    dondur n
+son

@@ -1,0 +1,499 @@
+-- compiler/lexer.zr — Zera self-hosting lexer (Faz 4 Adım 1)
+
+ekle "core/string"
+
+umumi kume Token_Turu
+    SON = 0
+    SAYI = 1
+    KARAKTER = 2
+    METIN = 3
+    TANIMLAYICI = 4
+    ANAHTAR = 5
+    TIP = 6
+    ISLEC = 7
+    HATA = 8
+son
+
+umumi yapi Token
+    tur: b32
+    satir: b32
+    baslangic: *b8
+    uzunluk: b64
+    deger: b64
+son
+
+umumi yapi Lexer
+    kaynak: *b8
+    uzunluk: b64
+    konum: b64
+    satir: b32
+son
+
+umumi fonk *Lexer lexer_olustur(kaynak: *b8, uzunluk: b64)
+    lx = yeni Lexer
+    lx.kaynak = kaynak
+    lx.uzunluk = uzunluk
+    lx.konum = 0
+    lx.satir = 1
+    dondur lx
+son
+
+fonk b32 bosluk_mu(c: b8)
+    eger c == 32 veya c == 9 veya c == 13
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 rakam_mi(c: b8)
+    eger u(c) >= '0' ve u(c) <= '9'
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 hex_mi(c: b8)
+    eger u(c) >= '0' ve u(c) <= '9'
+        dondur 1
+    son
+    eger u(c) >= 'a' ve u(c) <= 'f'
+        dondur 1
+    son
+    eger u(c) >= 'A' ve u(c) <= 'F'
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b64 hex_deger(c: b8)
+    eger u(c) >= '0' ve u(c) <= '9'
+        dondur b64(c - '0')
+    son
+    eger u(c) >= 'a' ve u(c) <= 'f'
+        dondur b64(c - 'a') + 10
+    son
+    dondur b64(c - 'A') + 10
+son
+
+fonk b32 harf_mi(c: b8)
+    eger u(c) >= 'a' ve u(c) <= 'z'
+        dondur 1
+    son
+    eger u(c) >= 'A' ve u(c) <= 'Z'
+        dondur 1
+    son
+    eger c == '_'
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 alfanum_mi(c: b8)
+    eger harf_mi(c) == 1 veya rakam_mi(c) == 1
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 kelime_esit(ptr: *b8, uz: b64, hedef: *b8)
+    eger hedef[uz] != 0
+        dondur 0
+    son
+    dondur b32(string.esit_uzunluk(ptr, hedef, uz))
+son
+
+fonk b32 anahtar_mi(ptr: *b8, uz: b64)
+    k0 = "fonk"
+    eger kelime_esit(ptr, uz, k0) == 1
+        dondur 1
+    son
+    k1 = "dondur"
+    eger kelime_esit(ptr, uz, k1) == 1
+        dondur 1
+    son
+    k2 = "eger"
+    eger kelime_esit(ptr, uz, k2) == 1
+        dondur 1
+    son
+    k3 = "yoksa"
+    eger kelime_esit(ptr, uz, k3) == 1
+        dondur 1
+    son
+    k4 = "dongu"
+    eger kelime_esit(ptr, uz, k4) == 1
+        dondur 1
+    son
+    k5 = "kir"
+    eger kelime_esit(ptr, uz, k5) == 1
+        dondur 1
+    son
+    k6 = "devam"
+    eger kelime_esit(ptr, uz, k6) == 1
+        dondur 1
+    son
+    k7 = "son"
+    eger kelime_esit(ptr, uz, k7) == 1
+        dondur 1
+    son
+    k8 = "yapi"
+    eger kelime_esit(ptr, uz, k8) == 1
+        dondur 1
+    son
+    k9 = "ekle"
+    eger kelime_esit(ptr, uz, k9) == 1
+        dondur 1
+    son
+    k10 = "sabit"
+    eger kelime_esit(ptr, uz, k10) == 1
+        dondur 1
+    son
+    k11 = "umumi"
+    eger kelime_esit(ptr, uz, k11) == 1
+        dondur 1
+    son
+    k12 = "mahrem"
+    eger kelime_esit(ptr, uz, k12) == 1
+        dondur 1
+    son
+    k13 = "ve"
+    eger kelime_esit(ptr, uz, k13) == 1
+        dondur 1
+    son
+    k14 = "veya"
+    eger kelime_esit(ptr, uz, k14) == 1
+        dondur 1
+    son
+    k15 = "degil"
+    eger kelime_esit(ptr, uz, k15) == 1
+        dondur 1
+    son
+    k16 = "bos"
+    eger kelime_esit(ptr, uz, k16) == 1
+        dondur 1
+    son
+    k17 = "yeni"
+    eger kelime_esit(ptr, uz, k17) == 1
+        dondur 1
+    son
+    k18 = "birak"
+    eger kelime_esit(ptr, uz, k18) == 1
+        dondur 1
+    son
+    k19 = "kume"
+    eger kelime_esit(ptr, uz, k19) == 1
+        dondur 1
+    son
+    k20 = "unsafe"
+    eger kelime_esit(ptr, uz, k20) == 1
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 tip_mi(ptr: *b8, uz: b64)
+    t0 = "b8"
+    eger kelime_esit(ptr, uz, t0) == 1
+        dondur 1
+    son
+    t1 = "b16"
+    eger kelime_esit(ptr, uz, t1) == 1
+        dondur 1
+    son
+    t2 = "b32"
+    eger kelime_esit(ptr, uz, t2) == 1
+        dondur 1
+    son
+    t3 = "b64"
+    eger kelime_esit(ptr, uz, t3) == 1
+        dondur 1
+    son
+    t4 = "k32"
+    eger kelime_esit(ptr, uz, t4) == 1
+        dondur 1
+    son
+    t5 = "k64"
+    eger kelime_esit(ptr, uz, t5) == 1
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 tek_islec_mi(c: b8)
+    tekler = "+-*/@\\#<>=.,()[]:;~"
+    j = 0
+    bulundu = 0
+    dongu
+        eger tekler[j] == 0
+            kir
+        son
+        eger tekler[j] == c
+            bulundu = 1
+            kir
+        son
+        j = j + 1
+    son
+    dondur bulundu
+son
+
+umumi fonk b32 sonraki_token(lx: *Lexer, cikti: *Token)
+    -- Bosluk ve satir yorumlarini (-- ...) atla
+    dongu
+        eger u(lx.konum) >= u(lx.uzunluk)
+            kir
+        son
+        c = lx.kaynak[lx.konum]
+        eger c == 10
+            lx.satir = lx.satir + 1
+            lx.konum = lx.konum + 1
+            devam
+        son
+        eger bosluk_mu(c) == 1
+            lx.konum = lx.konum + 1
+            devam
+        son
+        eger c == '-' ve u(lx.konum + 1) < u(lx.uzunluk)
+            eger lx.kaynak[lx.konum + 1] == '-'
+                dongu
+                    eger u(lx.konum) >= u(lx.uzunluk)
+                        kir
+                    son
+                    eger lx.kaynak[lx.konum] == 10
+                        kir
+                    son
+                    lx.konum = lx.konum + 1
+                son
+                devam
+            son
+        son
+        kir
+    son
+
+    cikti.satir = lx.satir
+    cikti.deger = 0
+
+    eger u(lx.konum) >= u(lx.uzunluk)
+        cikti.tur = Token_Turu.SON
+        cikti.baslangic = be(lx.kaynak, lx.konum)
+        cikti.uzunluk = 0
+        dondur 0
+    son
+
+    bas = lx.konum
+    c = lx.kaynak[bas]
+
+    -- Sayisal literaller (decimal, 0x hex, 0b binary)
+    eger rakam_mi(c) == 1
+        eger c == '0' ve u(bas + 1) < u(lx.uzunluk)
+            n1 = lx.kaynak[bas + 1]
+            eger n1 == 'x' veya n1 == 'X'
+                lx.konum = bas + 2
+                val: b64 = 0
+                dongu
+                    eger u(lx.konum) >= u(lx.uzunluk)
+                        kir
+                    son
+                    ch = lx.kaynak[lx.konum]
+                    eger hex_mi(ch) == 0
+                        kir
+                    son
+                    val = (val // 4) + hex_deger(ch)
+                    lx.konum = lx.konum + 1
+                son
+                eger lx.konum == bas + 2
+                    cikti.tur = Token_Turu.HATA
+                    dondur 0
+                son
+                cikti.tur = Token_Turu.SAYI
+                cikti.baslangic = be(lx.kaynak, bas)
+                cikti.uzunluk = lx.konum - bas
+                cikti.deger = val
+                dondur 1
+            son
+            eger n1 == 'b' veya n1 == 'B'
+                lx.konum = bas + 2
+                val: b64 = 0
+                dongu
+                    eger u(lx.konum) >= u(lx.uzunluk)
+                        kir
+                    son
+                    ch = lx.kaynak[lx.konum]
+                    eger ch != '0' ve ch != '1'
+                        kir
+                    son
+                    val = (val // 1) + b64(ch - '0')
+                    lx.konum = lx.konum + 1
+                son
+                eger lx.konum == bas + 2
+                    cikti.tur = Token_Turu.HATA
+                    dondur 0
+                son
+                cikti.tur = Token_Turu.SAYI
+                cikti.baslangic = be(lx.kaynak, bas)
+                cikti.uzunluk = lx.konum - bas
+                cikti.deger = val
+                dondur 1
+            son
+        son
+        val: b64 = 0
+        dongu
+            eger u(lx.konum) >= u(lx.uzunluk)
+                kir
+            son
+            ch = lx.kaynak[lx.konum]
+            eger rakam_mi(ch) == 0
+                kir
+            son
+            val = val * 10 + b64(ch - '0')
+            lx.konum = lx.konum + 1
+        son
+        cikti.tur = Token_Turu.SAYI
+        cikti.baslangic = be(lx.kaynak, bas)
+        cikti.uzunluk = lx.konum - bas
+        cikti.deger = val
+        dondur 1
+    son
+
+    -- String literali "..."
+    eger c == 34
+        lx.konum = bas + 1
+        kapandi = 0
+        dongu
+            eger u(lx.konum) >= u(lx.uzunluk)
+                kir
+            son
+            ch = lx.kaynak[lx.konum]
+            eger ch == 10
+                kir
+            son
+            eger ch == 34
+                lx.konum = lx.konum + 1
+                kapandi = 1
+                kir
+            son
+            eger ch == 92
+                lx.konum = lx.konum + 2
+                devam
+            son
+            lx.konum = lx.konum + 1
+        son
+        eger kapandi == 0
+            cikti.tur = Token_Turu.HATA
+            dondur 0
+        son
+        cikti.tur = Token_Turu.METIN
+        cikti.baslangic = be(lx.kaynak, bas + 1)
+        cikti.uzunluk = lx.konum - bas - 2
+        dondur 1
+    son
+
+    -- Karakter literali '...'
+    eger c == 39
+        lx.konum = bas + 1
+        eger u(lx.konum) >= u(lx.uzunluk)
+            cikti.tur = Token_Turu.HATA
+            dondur 0
+        son
+        ch = lx.kaynak[lx.konum]
+        kval: b64 = 0
+        eger ch == 92
+            lx.konum = lx.konum + 1
+            eger u(lx.konum) >= u(lx.uzunluk)
+                cikti.tur = Token_Turu.HATA
+                dondur 0
+            son
+            esc = lx.kaynak[lx.konum]
+            eger esc == 'n'
+                kval = 10
+            yoksa
+                eger esc == 't'
+                    kval = 9
+                yoksa
+                    eger esc == 'r'
+                        kval = 13
+                    yoksa
+                        eger esc == '0'
+                            kval = 0
+                        yoksa
+                            kval = b64(esc)
+                        son
+                    son
+                son
+            son
+            lx.konum = lx.konum + 1
+        yoksa
+            kval = b64(ch)
+            lx.konum = lx.konum + 1
+        son
+        eger u(lx.konum) >= u(lx.uzunluk) veya lx.kaynak[lx.konum] != 39
+            cikti.tur = Token_Turu.HATA
+            dondur 0
+        son
+        lx.konum = lx.konum + 1
+        cikti.tur = Token_Turu.KARAKTER
+        cikti.baslangic = be(lx.kaynak, bas)
+        cikti.uzunluk = lx.konum - bas
+        cikti.deger = kval
+        dondur 1
+    son
+
+    -- Tanimlayici / Anahtar kelime / Tip
+    eger harf_mi(c) == 1
+        dongu
+            eger u(lx.konum) >= u(lx.uzunluk)
+                kir
+            son
+            eger alfanum_mi(lx.kaynak[lx.konum]) == 0
+                kir
+            son
+            lx.konum = lx.konum + 1
+        son
+        uz = lx.konum - bas
+        ptr = be(lx.kaynak, bas)
+        cikti.baslangic = ptr
+        cikti.uzunluk = uz
+        eger anahtar_mi(ptr, uz) == 1
+            cikti.tur = Token_Turu.ANAHTAR
+            dondur 1
+        son
+        eger tip_mi(ptr, uz) == 1
+            cikti.tur = Token_Turu.TIP
+            dondur 1
+        son
+        cikti.tur = Token_Turu.TANIMLAYICI
+        dondur 1
+    son
+
+    -- Iki karakterli islec (==, !=, <=, >=, //, \\)
+    eger u(bas + 1) < u(lx.uzunluk)
+        c2 = lx.kaynak[bas + 1]
+        iki = 0
+        eger (c == '=' ve c2 == '=') veya (c == '!' ve c2 == '=')
+            iki = 1
+        son
+        eger (c == '<' ve c2 == '=') veya (c == '>' ve c2 == '=')
+            iki = 1
+        son
+        eger (c == '/' ve c2 == '/') veya (c == 92 ve c2 == 92)
+            iki = 1
+        son
+        eger iki == 1
+            lx.konum = bas + 2
+            cikti.tur = Token_Turu.ISLEC
+            cikti.baslangic = be(lx.kaynak, bas)
+            cikti.uzunluk = 2
+            dondur 1
+        son
+    son
+
+    -- Tek karakterli islec
+    eger tek_islec_mi(c) == 1
+        lx.konum = bas + 1
+        cikti.tur = Token_Turu.ISLEC
+        cikti.baslangic = be(lx.kaynak, bas)
+        cikti.uzunluk = 1
+        dondur 1
+    son
+
+    cikti.tur = Token_Turu.HATA
+    dondur 0
+son

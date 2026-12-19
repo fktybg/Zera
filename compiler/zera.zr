@@ -1,0 +1,676 @@
+-- compiler/zera.zr -- Zera self-hosting derleyici girisi (Faz 4 Adim 4)
+
+ekle "core/io"
+ekle "core/memory"
+ekle "core/string"
+ekle "compiler/lexer"
+ekle "compiler/parser"
+ekle "compiler/enc"
+ekle "compiler/elf"
+ekle "compiler/codegen"
+
+yapi YukluMod
+    yol: *b8
+    yol_uz: b64
+    mod_ad: *b8
+    mod_ad_uz: b64
+    kaynak: *b8
+    kaynak_uz: b64
+    lx: *lexer.Lexer
+    pr: *parser.Parser
+    kok: *parser.Dugum
+    mod: *codegen.Modul
+    sonraki: *YukluMod
+son
+
+yapi Derleyici
+    cg: *codegen.Codegen
+    cwd: *b8
+    cwd_uz: b64
+    kok: *b8
+    kok_uz: b64
+    yukluler: *YukluMod
+son
+
+fonk b32 yaz_err(ptr: *b8, uz: b64)
+    eger ptr != bos ve u(uz) > 0
+        io.yaz(2, ptr, uz)
+    son
+    dondur 0
+son
+
+fonk b32 yaz_err_nl()
+    nl = "\n"
+    io.yaz(2, nl, 1)
+    dondur 0
+son
+
+fonk b32 yaz_err_sayi(v: b64)
+    buf: *b8 = yeni b8[24]
+    n: b64 = string.sayi_yaz(v, buf)
+    io.yaz(2, buf, n)
+    birak buf
+    dondur 0
+son
+
+fonk *b8 cstr_kopya(ptr: *b8, uz: b64)
+    hedef: *b8 = yeni b8[uz + 1]
+    eger u(uz) > 0
+        memory.kop(hedef, ptr, uz)
+    son
+    hedef[uz] = 0
+    dondur hedef
+son
+
+fonk b32 zr_ile_biter(ptr: *b8, uz: b64)
+    eger u(uz) < 3
+        dondur 0
+    son
+    eger ptr[uz - 3] == 46 ve ptr[uz - 2] == 122 ve ptr[uz - 1] == 114
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 dosya_var_mi(yol_c: *b8)
+    fd: b64 = io.ac(yol_c, 0, 0)
+    eger i(fd) < 0
+        dondur 0
+    son
+    io.kapat(fd)
+    dondur 1
+son
+
+fonk *b8 dosya_oku(yol_c: *b8, out_uz: *b64)
+    fd: b64 = io.ac(yol_c, 0, 0)
+    eger i(fd) < 0
+        dondur bos
+    son
+
+    kap: b64 = 4096
+    buf: *b8 = yeni b8[kap]
+    uz: b64 = 0
+    gec: *b8 = yeni b8[8192]
+
+    dongu
+        n: b64 = io.oku(fd, gec, 8192)
+        eger i(n) < 0
+            birak gec
+            birak buf
+            io.kapat(fd)
+            dondur bos
+        son
+        eger n == 0
+            kir
+        son
+        eger u(uz + n + 1) > u(kap)
+            yeni_kap: b64 = kap
+            dongu
+                eger u(yeni_kap) >= u(uz + n + 1)
+                    kir
+                son
+                yeni_kap = yeni_kap * 2
+            son
+            yeni_buf: *b8 = yeni b8[yeni_kap]
+            eger u(uz) > 0
+                memory.kop(yeni_buf, buf, uz)
+            son
+            birak buf
+            buf = yeni_buf
+            kap = yeni_kap
+        son
+        memory.kop(be(buf, uz), gec, n)
+        uz = uz + n
+    son
+
+    birak gec
+    io.kapat(fd)
+    buf[uz] = 0
+    out_uz[0] = uz
+    dondur buf
+son
+
+fonk *b8 cwd_al(out_uz: *b64)
+    buf: *b8 = yeni b8[4096]
+    r: b64 = sistem(79, buf, 4096)
+    eger i(r) <= 0
+        buf[0] = 46
+        buf[1] = 0
+        out_uz[0] = 1
+        dondur buf
+    son
+    n: b64 = io.uzunluk_sifira(buf)
+    out_uz[0] = n
+    dondur buf
+son
+
+fonk *b8 yol_normalize(taban: *b8, taban_uz: b64, yol: *b8, yol_uz: b64, out_uz: *b64)
+    birlesik: *b8 = bos
+    b_uz: b64 = 0
+
+    eger u(yol_uz) > 0 ve yol[0] == 47
+        b_uz = yol_uz
+        birlesik = yeni b8[b_uz + 1]
+        memory.kop(birlesik, yol, yol_uz)
+    yoksa
+        b_uz = taban_uz + 1 + yol_uz
+        birlesik = yeni b8[b_uz + 1]
+        eger u(taban_uz) > 0
+            memory.kop(birlesik, taban, taban_uz)
+        son
+        birlesik[taban_uz] = 47
+        eger u(yol_uz) > 0
+            memory.kop(be(birlesik, taban_uz + 1), yol, yol_uz)
+        son
+    son
+    birlesik[b_uz] = 0
+
+    seg_bas: *b64 = yeni b64[256]
+    seg_uz: *b64 = yeni b64[256]
+    seg_say: b64 = 0
+
+    i0: b64 = 0
+    dongu
+        eger u(i0) >= u(b_uz)
+            kir
+        son
+        dongu
+            eger u(i0) >= u(b_uz)
+                kir
+            son
+            eger birlesik[i0] != 47
+                kir
+            son
+            i0 = i0 + 1
+        son
+        eger u(i0) >= u(b_uz)
+            kir
+        son
+        bas: b64 = i0
+        dongu
+            eger u(i0) >= u(b_uz)
+                kir
+            son
+            eger birlesik[i0] == 47
+                kir
+            son
+            i0 = i0 + 1
+        son
+        uz: b64 = i0 - bas
+        eger uz == 1 ve birlesik[bas] == 46
+            devam
+        son
+        eger uz == 2 ve birlesik[bas] == 46 ve birlesik[bas + 1] == 46
+            eger u(seg_say) > 0
+                seg_say = seg_say - 1
+            son
+            devam
+        son
+        eger u(seg_say) < 256
+            seg_bas[seg_say] = bas
+            seg_uz[seg_say] = uz
+            seg_say = seg_say + 1
+        son
+    son
+
+    eger seg_say == 0
+        birak seg_bas
+        birak seg_uz
+        birak birlesik
+        kok_y: *b8 = yeni b8[2]
+        kok_y[0] = 47
+        kok_y[1] = 0
+        out_uz[0] = 1
+        dondur kok_y
+    son
+
+    toplam: b64 = 0
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(seg_say)
+            kir
+        son
+        toplam = toplam + 1 + seg_uz[k]
+        k = k + 1
+    son
+
+    cik: *b8 = yeni b8[toplam + 1]
+    pos: b64 = 0
+    k = 0
+    dongu
+        eger u(k) >= u(seg_say)
+            kir
+        son
+        cik[pos] = 47
+        pos = pos + 1
+        su: b64 = seg_uz[k]
+        memory.kop(be(cik, pos), be(birlesik, seg_bas[k]), su)
+        pos = pos + su
+        k = k + 1
+    son
+    cik[pos] = 0
+    out_uz[0] = pos
+
+    birak seg_bas
+    birak seg_uz
+    birak birlesik
+    dondur cik
+son
+
+fonk *b8 dizin_al(yol: *b8, uz: b64, out_uz: *b64)
+    son_sl: b64 = b64(0) - 1
+    i0: b64 = 0
+    dongu
+        eger u(i0) >= u(uz)
+            kir
+        son
+        eger yol[i0] == 47
+            son_sl = i0
+        son
+        i0 = i0 + 1
+    son
+    eger i(son_sl) < 0
+        dot: *b8 = yeni b8[2]
+        dot[0] = 46
+        dot[1] = 0
+        out_uz[0] = 1
+        dondur dot
+    son
+    eger son_sl == 0
+        sl: *b8 = yeni b8[2]
+        sl[0] = 47
+        sl[1] = 0
+        out_uz[0] = 1
+        dondur sl
+    son
+    out_uz[0] = son_sl
+    dondur cstr_kopya(yol, son_sl)
+son
+
+fonk *b8 modul_kimligi_al(kok: *b8, kok_uz: b64, yol: *b8, yol_uz: b64, out_uz: *b64)
+    bas: b64 = 0
+    eger u(kok_uz) == 1 ve kok[0] == 47 ve u(yol_uz) > 1 ve yol[0] == 47
+        bas = 1
+    yoksa
+        eger u(yol_uz) > u(kok_uz) ve string.esit_uzunluk(kok, yol, kok_uz) != 0 ve yol[kok_uz] == 47
+            bas = kok_uz + 1
+        son
+    son
+    ad_ptr: *b8 = be(yol, bas)
+    ad_uz: b64 = yol_uz - bas
+    eger zr_ile_biter(ad_ptr, ad_uz) != 0
+        ad_uz = ad_uz - 3
+    son
+    out_uz[0] = ad_uz
+    dondur cstr_kopya(ad_ptr, ad_uz)
+son
+
+fonk *b8 modul_adi_al(yol: *b8, uz: b64, out_uz: *b64)
+    bas: b64 = 0
+    i0: b64 = 0
+    dongu
+        eger u(i0) >= u(uz)
+            kir
+        son
+        eger yol[i0] == 47
+            bas = i0 + 1
+        son
+        i0 = i0 + 1
+    son
+    ad_uz: b64 = uz - bas
+    ad_ptr: *b8 = be(yol, bas)
+    eger zr_ile_biter(ad_ptr, ad_uz) != 0
+        ad_uz = ad_uz - 3
+    son
+    out_uz[0] = ad_uz
+    dondur cstr_kopya(ad_ptr, ad_uz)
+son
+
+fonk *b8 ekle_zr_ekle(ptr: *b8, uz: b64, out_uz: *b64)
+    eger zr_ile_biter(ptr, uz) != 0
+        out_uz[0] = uz
+        dondur cstr_kopya(ptr, uz)
+    son
+    hedef: *b8 = yeni b8[uz + 4]
+    eger u(uz) > 0
+        memory.kop(hedef, ptr, uz)
+    son
+    hedef[uz] = 46
+    hedef[uz + 1] = 122
+    hedef[uz + 2] = 114
+    hedef[uz + 3] = 0
+    out_uz[0] = uz + 3
+    dondur hedef
+son
+
+fonk *b8 varsayilan_cikti(giris: *b8, giris_uz: b64, out_uz: *b64)
+    eger u(giris_uz) > 3 ve zr_ile_biter(giris, giris_uz) != 0
+        u0: b64 = giris_uz - 3
+        out_uz[0] = u0
+        dondur cstr_kopya(giris, u0)
+    son
+    u1: b64 = giris_uz + 4
+    hedef: *b8 = yeni b8[u1 + 1]
+    memory.kop(hedef, giris, giris_uz)
+    hedef[giris_uz] = 46
+    hedef[giris_uz + 1] = 111
+    hedef[giris_uz + 2] = 117
+    hedef[giris_uz + 3] = 116
+    hedef[u1] = 0
+    out_uz[0] = u1
+    dondur hedef
+son
+
+fonk *YukluMod yuklu_bul(dr: *Derleyici, yol: *b8, uz: b64)
+    ym: *YukluMod = dr.yukluler
+    dongu
+        eger ym == bos
+            kir
+        son
+        eger ym.yol_uz == uz ve string.esit_uzunluk(ym.yol, yol, uz) != 0
+            dondur ym
+        son
+        ym = ym.sonraki
+    son
+    dondur bos
+son
+
+fonk *YukluMod modul_yukle(dr: *Derleyici, yol_norm: *b8, yol_uz: b64)
+    var: *YukluMod = yuklu_bul(dr, yol_norm, yol_uz)
+    eger var != bos
+        dondur var
+    son
+
+    kaynak_uz: b64 = 0
+    kaynak: *b8 = dosya_oku(yol_norm, adres(kaynak_uz))
+    eger kaynak == bos
+        m1 = "hata: dosya okunamadi: "
+        yaz_err(m1, m1.uzunluk)
+        yaz_err(yol_norm, yol_uz)
+        yaz_err_nl()
+        dondur bos
+    son
+
+    lx: *lexer.Lexer = lexer.lexer_olustur(kaynak, kaynak_uz)
+    pr: *parser.Parser = parser.parser_olustur(lx)
+    kok: *parser.Dugum = parser.program_coz(pr)
+    eger pr.hata != 0 veya kok == bos
+        yaz_err(yol_norm, yol_uz)
+        kolon = ":"
+        yaz_err(kolon, 1)
+        yaz_err_sayi(b64(pr.hata_satir))
+        m2 = ": hata: "
+        yaz_err(m2, m2.uzunluk)
+        eger pr.hata != 0 ve pr.hata_mesaj != bos
+            yaz_err(pr.hata_mesaj, pr.hata_uz)
+        yoksa
+            m3 = "sozdizimi hatasi"
+            yaz_err(m3, m3.uzunluk)
+        son
+        yaz_err_nl()
+        dondur bos
+    son
+
+    mod_ad_uz: b64 = 0
+    mod_ad: *b8 = modul_kimligi_al(dr.kok, dr.kok_uz, yol_norm, yol_uz, adres(mod_ad_uz))
+
+    ym: *YukluMod = yeni YukluMod
+    ym.yol = cstr_kopya(yol_norm, yol_uz)
+    ym.yol_uz = yol_uz
+    ym.mod_ad = mod_ad
+    ym.mod_ad_uz = mod_ad_uz
+    ym.kaynak = kaynak
+    ym.kaynak_uz = kaynak_uz
+    ym.lx = lx
+    ym.pr = pr
+    ym.kok = kok
+    ym.mod = codegen.cg_modul_ekle(dr.cg, ym.mod_ad, ym.mod_ad_uz, ym.kok)
+    ym.sonraki = dr.yukluler
+    dr.yukluler = ym
+
+    cur_dir_uz: b64 = 0
+    cur_dir: *b8 = dizin_al(yol_norm, yol_uz, adres(cur_dir_uz))
+
+    oge: *parser.Dugum = kok.ek
+    dongu
+        eger oge == bos
+            kir
+        son
+        eger oge.tur == parser.Dugum_Turu.DUGUM_EKLE
+            ek_uz: b64 = 0
+            ek_yol: *b8 = ekle_zr_ekle(oge.metin_ptr, oge.metin_uz, adres(ek_uz))
+
+            sec_uz: b64 = 0
+            sec_yol: *b8 = bos
+
+            aday1_uz: b64 = 0
+            aday1: *b8 = yol_normalize(dr.kok, dr.kok_uz, ek_yol, ek_uz, adres(aday1_uz))
+            eger dosya_var_mi(aday1) != 0
+                sec_yol = aday1
+                sec_uz = aday1_uz
+            yoksa
+                birak aday1
+                eger u(ek_uz) > 0 ve ek_yol[0] != 47
+                    aday2_uz: b64 = 0
+                    aday2: *b8 = yol_normalize(cur_dir, cur_dir_uz, ek_yol, ek_uz, adres(aday2_uz))
+                    eger dosya_var_mi(aday2) != 0
+                        sec_yol = aday2
+                        sec_uz = aday2_uz
+                    yoksa
+                        birak aday2
+                    son
+                son
+            son
+
+            eger sec_yol == bos
+                yaz_err(yol_norm, yol_uz)
+                k2 = ":"
+                yaz_err(k2, 1)
+                yaz_err_sayi(b64(oge.satir))
+                m4 = ": hata: ekle dosyasi bulunamadi: "
+                yaz_err(m4, m4.uzunluk)
+                yaz_err(ek_yol, ek_uz)
+                yaz_err_nl()
+                birak ek_yol
+                birak cur_dir
+                dondur bos
+            son
+
+            alt_ym: *YukluMod = modul_yukle(dr, sec_yol, sec_uz)
+            eger alt_ym == bos
+                birak sec_yol
+                birak ek_yol
+                birak cur_dir
+                dondur bos
+            son
+            al_ptr: *b8 = bos
+            al_uz: b64 = 0
+            eger oge.metin2_ptr != bos
+                al_ptr = oge.metin2_ptr
+                al_uz = oge.metin2_uz
+            yoksa
+                al_ptr = modul_adi_al(sec_yol, sec_uz, adres(al_uz))
+            son
+            birak sec_yol
+            birak ek_yol
+            eger codegen.cg_ekle_bagla(dr.cg, ym.mod, al_ptr, al_uz, alt_ym.mod) == 0
+                yaz_err(yol_norm, yol_uz)
+                k3 = ":"
+                yaz_err(k3, 1)
+                yaz_err_sayi(b64(oge.satir))
+                m5 = ": hata: ayni dosyada tekrarlanan ekle takma adi: "
+                yaz_err(m5, m5.uzunluk)
+                yaz_err(al_ptr, al_uz)
+                yaz_err_nl()
+                birak cur_dir
+                dondur bos
+            son
+        son
+        oge = oge.sonraki
+    son
+
+    birak cur_dir
+    dondur ym
+son
+
+fonk b32 ana()
+    cmd_yol = "/proc/self/cmdline"
+    cmd_uz: b64 = 0
+    cmd_buf: *b8 = dosya_oku(cmd_yol, adres(cmd_uz))
+    eger cmd_buf == bos
+        me = "hata: /proc/self/cmdline okunamadi\n"
+        yaz_err(me, me.uzunluk)
+        dondur 1
+    son
+
+    arg_bas: *b64 = yeni b64[64]
+    arg_uz: *b64 = yeni b64[64]
+    arg_say: b64 = 0
+
+    ci: b64 = 0
+    dongu
+        eger u(ci) >= u(cmd_uz)
+            kir
+        son
+        bas: b64 = ci
+        dongu
+            eger u(ci) >= u(cmd_uz)
+                kir
+            son
+            eger cmd_buf[ci] == 0
+                kir
+            son
+            ci = ci + 1
+        son
+        au: b64 = ci - bas
+        eger u(au) > 0 ve u(arg_say) < 64
+            arg_bas[arg_say] = bas
+            arg_uz[arg_say] = au
+            arg_say = arg_say + 1
+        son
+        ci = ci + 1
+    son
+
+    giris: *b8 = bos
+    giris_uz: b64 = 0
+    cikti: *b8 = bos
+    cikti_uz: b64 = 0
+    kok_arg: *b8 = bos
+    kok_arg_uz: b64 = 0
+
+    ai: b64 = 1
+    dongu
+        eger u(ai) >= u(arg_say)
+            kir
+        son
+        ap: *b8 = be(cmd_buf, arg_bas[ai])
+        auz: b64 = arg_uz[ai]
+        eger auz == 2 ve ap[0] == 45 ve ap[1] == 111
+            ai = ai + 1
+            eger u(ai) >= u(arg_say)
+                mo = "hata: -o sonrasi cikti yolu bekleniyordu\n"
+                yaz_err(mo, mo.uzunluk)
+                dondur 1
+            son
+            cikti_uz = arg_uz[ai]
+            cikti = cstr_kopya(be(cmd_buf, arg_bas[ai]), cikti_uz)
+        yoksa
+            eger auz == 4 ve ap[0] == 45 ve ap[1] == 107 ve ap[2] == 111 ve ap[3] == 107
+                ai = ai + 1
+                eger u(ai) >= u(arg_say)
+                    mkok = "hata: -kok sonrasi dizin bekleniyordu\n"
+                    yaz_err(mkok, mkok.uzunluk)
+                    dondur 1
+                son
+                kok_arg_uz = arg_uz[ai]
+                kok_arg = cstr_kopya(be(cmd_buf, arg_bas[ai]), kok_arg_uz)
+                ai = ai + 1
+                devam
+            son
+            eger ap[0] == 43
+                ai = ai + 1
+                devam
+            son
+            eger ap[0] == 45
+                mf = "hata: bilinmeyen secenek: "
+                yaz_err(mf, mf.uzunluk)
+                yaz_err(ap, auz)
+                yaz_err_nl()
+                dondur 1
+            son
+            eger giris != bos
+                mg = "hata: birden fazla giris dosyasi verildi\n"
+                yaz_err(mg, mg.uzunluk)
+                dondur 1
+            son
+            giris_uz = auz
+            giris = cstr_kopya(ap, auz)
+        son
+        ai = ai + 1
+    son
+
+    eger giris == bos
+        mk = "kullanim: zera-bin [+b] [-kok <dizin>] <kaynak.zr> [-o <cikti>]\n"
+        yaz_err(mk, mk.uzunluk)
+        dondur 1
+    son
+
+    eger cikti == bos
+        cikti = varsayilan_cikti(giris, giris_uz, adres(cikti_uz))
+    son
+
+    dr: Derleyici
+    dr.cg = codegen.cg_olustur()
+    cwd_uz: b64 = 0
+    dr.cwd = cwd_al(adres(cwd_uz))
+    dr.cwd_uz = cwd_uz
+    eger kok_arg != bos
+        kn_uz: b64 = 0
+        dr.kok = yol_normalize(dr.cwd, dr.cwd_uz, kok_arg, kok_arg_uz, adres(kn_uz))
+        dr.kok_uz = kn_uz
+    yoksa
+        dr.kok = dr.cwd
+        dr.kok_uz = dr.cwd_uz
+    son
+    dr.yukluler = bos
+
+    ana_yol_uz: b64 = 0
+    ana_yol: *b8 = yol_normalize(dr.cwd, dr.cwd_uz, giris, giris_uz, adres(ana_yol_uz))
+
+    ana_ym: *YukluMod = modul_yukle(adres(dr), ana_yol, ana_yol_uz)
+    eger ana_ym == bos
+        codegen.cg_sil(dr.cg)
+        dondur 1
+    son
+
+    eger codegen.cg_derle(dr.cg, ana_ym.mod) == 0
+        mc = "hata: kod uretimi basarisiz: "
+        yaz_err(mc, mc.uzunluk)
+        eger dr.cg.hata_mesaj != bos
+            yaz_err(dr.cg.hata_mesaj, dr.cg.hata_uz)
+        son
+        yaz_err_nl()
+        codegen.cg_sil(dr.cg)
+        dondur 2
+    son
+
+    ebuf: *enc.Tampon = codegen.cg_elf_uret(dr.cg)
+    rc: b64 = elf.elf_dosyaya_yaz(cikti, ebuf)
+    enc.tampon_sil(ebuf)
+    codegen.cg_sil(dr.cg)
+
+    eger i(rc) != 0
+        mw = "hata: cikti dosyasi yazilamadi: "
+        yaz_err(mw, mw.uzunluk)
+        yaz_err(cikti, cikti_uz)
+        yaz_err_nl()
+        dondur 3
+    son
+
+    ok_p = "[zera-bin] cikti: "
+    io.yaz(1, ok_p, ok_p.uzunluk)
+    io.yaz(1, cikti, cikti_uz)
+    nl_ok = "\n"
+    io.yaz(1, nl_ok, 1)
+    dondur 0
+son

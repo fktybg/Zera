@@ -1,0 +1,1399 @@
+-- compiler/parser.zr — Zera self-hosting AST ve parser (Faz 4 Adım 2)
+-- zera.py v0.7.0 kurallarıyla tam uyumludur.
+
+ekle "core/string"
+ekle "compiler/lexer"
+
+umumi kume Dugum_Turu
+    DUGUM_PROGRAM = 1
+    DUGUM_EKLE = 2
+    DUGUM_SABIT = 3
+    DUGUM_KUME = 4
+    DUGUM_KUME_UYE = 5
+    DUGUM_YAPI = 6
+    DUGUM_ALAN_TANIM = 7
+    DUGUM_FONK = 8
+    DUGUM_PARAM = 9
+    DUGUM_DEGISKEN = 10
+    DUGUM_ATAMA = 11
+    DUGUM_EGER = 12
+    DUGUM_DONGU = 13
+    DUGUM_KIR = 14
+    DUGUM_DEVAM = 15
+    DUGUM_DONDUR = 16
+    DUGUM_BIRAK = 17
+    DUGUM_UNSAFE = 18
+    DUGUM_IFADE_DEYIM = 19
+
+    DUGUM_SAYI = 30
+    DUGUM_KARAKTER = 31
+    DUGUM_METIN = 32
+    DUGUM_BOS = 33
+    DUGUM_DEG = 34
+    DUGUM_TEKLI = 35
+    DUGUM_IKILI = 36
+    DUGUM_CAGRI = 37
+    DUGUM_INDEKS = 38
+    DUGUM_ALAN = 39
+    DUGUM_PTR_OKU = 40
+    DUGUM_DIZI_LIT = 41
+    DUGUM_CAST = 42
+    DUGUM_ISARET_CAST = 43
+    DUGUM_TIP_LIT = 44
+    DUGUM_YENI = 45
+
+    DUGUM_TIP_BN = 60
+    DUGUM_TIP_YAPI = 61
+    DUGUM_TIP_PTR = 62
+    DUGUM_TIP_FONK_PTR = 63
+son
+
+umumi yapi Dugum
+    tur: b32
+    satir: b32
+    alt_tur: b32
+    metin_ptr: *b8
+    metin_uz: b64
+    metin2_ptr: *b8
+    metin2_uz: b64
+    deger: b64
+    sol: *Dugum
+    sag: *Dugum
+    ek: *Dugum
+    sonraki: *Dugum
+son
+
+umumi yapi Parser
+    lx: *lexer.Lexer
+    cur: *lexer.Token
+    nxt: *lexer.Token
+    hata: b32
+    hata_satir: b32
+    hata_mesaj: *b8
+    hata_uz: b64
+son
+
+-- ---------------- Yardımcılar ----------------
+
+fonk b32 token_sifirla(t: *lexer.Token)
+    t.tur = lexer.Token_Turu.SON
+    t.satir = 0
+    t.baslangic = bos
+    t.uzunluk = 0
+    t.deger = 0
+    dondur 0
+son
+
+umumi fonk *Dugum dugum_yeni(tur: b32, satir: b32)
+    d: *Dugum = yeni Dugum
+    d.tur = tur
+    d.satir = satir
+    d.alt_tur = 0
+    d.metin_ptr = bos
+    d.metin_uz = 0
+    d.metin2_ptr = bos
+    d.metin2_uz = 0
+    d.deger = 0
+    d.sol = bos
+    d.sag = bos
+    d.ek = bos
+    d.sonraki = bos
+    dondur d
+son
+
+umumi fonk *Parser parser_olustur(lx: *lexer.Lexer)
+    p: *Parser = yeni Parser
+    p.lx = lx
+    p.cur = yeni lexer.Token
+    p.nxt = yeni lexer.Token
+    p.hata = 0
+    p.hata_satir = 0
+    p.hata_mesaj = bos
+    p.hata_uz = 0
+    token_sifirla(p.cur)
+    token_sifirla(p.nxt)
+    lexer.sonraki_token(p.lx, p.cur)
+    lexer.sonraki_token(p.lx, p.nxt)
+    dondur p
+son
+
+umumi fonk b32 parser_sil(p: *Parser)
+    eger p != bos
+        eger p.cur != bos
+            birak p.cur
+        son
+        eger p.nxt != bos
+            birak p.nxt
+        son
+        birak p
+    son
+    dondur 0
+son
+
+fonk b32 hata_ver(p: *Parser, mesaj: *b8, uz: b64)
+    eger p.hata == 0
+        p.hata = 1
+        p.hata_satir = p.cur.satir
+        p.hata_mesaj = mesaj
+        p.hata_uz = uz
+    son
+    dondur 0
+son
+
+fonk b32 ilerlet(p: *Parser)
+    tmp: *lexer.Token = p.cur
+    p.cur = p.nxt
+    p.nxt = tmp
+    token_sifirla(p.nxt)
+    eger p.cur.tur != lexer.Token_Turu.SON ve p.cur.tur != lexer.Token_Turu.HATA
+        lexer.sonraki_token(p.lx, p.nxt)
+    son
+    dondur 0
+son
+
+fonk b32 metin_esit(t: *lexer.Token, hedef: *b8, uz: b64)
+    eger t.uzunluk != uz
+        dondur 0
+    son
+    dondur b32(string.esit_uzunluk(t.baslangic, hedef, uz))
+son
+
+fonk b32 kw_mi(t: *lexer.Token, hedef: *b8, uz: b64)
+    eger t.tur != lexer.Token_Turu.ANAHTAR
+        dondur 0
+    son
+    dondur metin_esit(t, hedef, uz)
+son
+
+fonk b32 op1_mi(t: *lexer.Token, ch: b8)
+    eger t.tur != lexer.Token_Turu.ISLEC veya t.uzunluk != 1
+        dondur 0
+    son
+    eger t.baslangic[0] == ch
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 op2_mi(t: *lexer.Token, c1: b8, c2: b8)
+    eger t.tur != lexer.Token_Turu.ISLEC veya t.uzunluk != 2
+        dondur 0
+    son
+    eger t.baslangic[0] == c1 ve t.baslangic[1] == c2
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 bekle_kw(p: *Parser, hedef: *b8, uz: b64, err: *b8, err_uz: b64)
+    eger kw_mi(p.cur, hedef, uz) == 0
+        hata_ver(p, err, err_uz)
+        dondur 0
+    son
+    ilerlet(p)
+    dondur 1
+son
+
+fonk b32 bekle_op1(p: *Parser, ch: b8, err: *b8, err_uz: b64)
+    eger op1_mi(p.cur, ch) == 0
+        hata_ver(p, err, err_uz)
+        dondur 0
+    son
+    ilerlet(p)
+    dondur 1
+son
+
+-- ---------------- Tip ayrıştırma ----------------
+
+fonk *Dugum ptr_tip_coz(p: *Parser, satir: b32)
+    k_fonk = "fonk"
+    eger kw_mi(p.cur, k_fonk, k_fonk.uzunluk) == 1
+        ilerlet(p)
+        ret_t: *Dugum = tip_coz(p)
+        eger p.hata != 0
+            dondur bos
+        son
+        eger ret_t.tur == Dugum_Turu.DUGUM_TIP_YAPI
+            m = "fonksiyon pointer donus tipi bN veya pointer olmali"
+            hata_ver(p, m, m.uzunluk)
+            dondur bos
+        son
+        m_ac = "'(' bekleniyordu"
+        bekle_op1(p, '(', m_ac, m_ac.uzunluk)
+        bas: *Dugum = bos
+        kuyruk: *Dugum = bos
+        eger op1_mi(p.cur, ')') == 0
+            dongu
+                eger p.hata != 0
+                    dondur bos
+                son
+                pt: *Dugum = tip_coz(p)
+                eger p.hata != 0
+                    dondur bos
+                son
+                eger pt.tur == Dugum_Turu.DUGUM_TIP_YAPI
+                    m2 = "yapi degeri parametresi yok; *yapi kullanin"
+                    hata_ver(p, m2, m2.uzunluk)
+                    dondur bos
+                son
+                eger bas == bos
+                    bas = pt
+                    kuyruk = pt
+                yoksa
+                    kuyruk.sonraki = pt
+                    kuyruk = pt
+                son
+                eger op1_mi(p.cur, ',') == 1
+                    ilerlet(p)
+                    devam
+                son
+                kir
+            son
+        son
+        m_kap = "')' bekleniyordu"
+        bekle_op1(p, ')', m_kap, m_kap.uzunluk)
+        fp: *Dugum = dugum_yeni(Dugum_Turu.DUGUM_TIP_FONK_PTR, satir)
+        fp.sol = ret_t
+        fp.ek = bas
+        dondur fp
+    son
+
+    eger p.cur.tur == lexer.Token_Turu.TIP
+        d: *Dugum = dugum_yeni(Dugum_Turu.DUGUM_TIP_BN, p.cur.satir)
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        pd: *Dugum = dugum_yeni(Dugum_Turu.DUGUM_TIP_PTR, satir)
+        pd.sol = d
+        dondur pd
+    son
+
+    eger p.cur.tur == lexer.Token_Turu.TANIMLAYICI
+        d: *Dugum = dugum_yeni(Dugum_Turu.DUGUM_TIP_YAPI, p.cur.satir)
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        eger op1_mi(p.cur, '.') == 1
+            ilerlet(p)
+            eger p.cur.tur != lexer.Token_Turu.TANIMLAYICI
+                m3 = "'.' sonrasi yapi adi bekleniyordu"
+                hata_ver(p, m3, m3.uzunluk)
+                dondur bos
+            son
+            d.metin2_ptr = p.cur.baslangic
+            d.metin2_uz = p.cur.uzunluk
+            ilerlet(p)
+        son
+        pd: *Dugum = dugum_yeni(Dugum_Turu.DUGUM_TIP_PTR, satir)
+        pd.sol = d
+        dondur pd
+    son
+
+    m_h = "'*' sonrasi tur bekleniyordu"
+    hata_ver(p, m_h, m_h.uzunluk)
+    dondur bos
+son
+
+fonk *Dugum tip_coz(p: *Parser)
+    eger op1_mi(p.cur, '*') == 1
+        sat: b32 = p.cur.satir
+        ilerlet(p)
+        dondur ptr_tip_coz(p, sat)
+    son
+
+    eger p.cur.tur == lexer.Token_Turu.TIP
+        d: *Dugum = dugum_yeni(Dugum_Turu.DUGUM_TIP_BN, p.cur.satir)
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        dondur d
+    son
+
+    eger p.cur.tur == lexer.Token_Turu.TANIMLAYICI
+        d: *Dugum = dugum_yeni(Dugum_Turu.DUGUM_TIP_YAPI, p.cur.satir)
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        eger op1_mi(p.cur, '.') == 1
+            ilerlet(p)
+            eger p.cur.tur != lexer.Token_Turu.TANIMLAYICI
+                m = "'.' sonrasi yapi adi bekleniyordu"
+                hata_ver(p, m, m.uzunluk)
+                dondur bos
+            son
+            d.metin2_ptr = p.cur.baslangic
+            d.metin2_uz = p.cur.uzunluk
+            ilerlet(p)
+        son
+        dondur d
+    son
+
+    m_h = "tur bekleniyordu"
+    hata_ver(p, m_h, m_h.uzunluk)
+    dondur bos
+son
+
+-- ---------------- İfade ayrıştırma ----------------
+
+fonk *Dugum birincil_coz(p: *Parser)
+    sat: b32 = p.cur.satir
+    d: *Dugum = bos
+    e: *Dugum = bos
+    bas: *Dugum = bos
+    kuyruk: *Dugum = bos
+    tip_d: *Dugum = bos
+
+    eger p.cur.tur == lexer.Token_Turu.SAYI
+        d = dugum_yeni(Dugum_Turu.DUGUM_SAYI, sat)
+        d.deger = p.cur.deger
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        dondur d
+    son
+
+    eger p.cur.tur == lexer.Token_Turu.KARAKTER
+        d = dugum_yeni(Dugum_Turu.DUGUM_KARAKTER, sat)
+        d.deger = p.cur.deger
+        ilerlet(p)
+        dondur d
+    son
+
+    eger p.cur.tur == lexer.Token_Turu.METIN
+        d = dugum_yeni(Dugum_Turu.DUGUM_METIN, sat)
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        dondur d
+    son
+
+    k_bos = "bos"
+    eger kw_mi(p.cur, k_bos, k_bos.uzunluk) == 1
+        ilerlet(p)
+        dondur dugum_yeni(Dugum_Turu.DUGUM_BOS, sat)
+    son
+
+    k_yeni = "yeni"
+    eger kw_mi(p.cur, k_yeni, k_yeni.uzunluk) == 1
+        ilerlet(p)
+        eger p.cur.tur == lexer.Token_Turu.TIP
+            tip_d = dugum_yeni(Dugum_Turu.DUGUM_TIP_BN, p.cur.satir)
+            tip_d.metin_ptr = p.cur.baslangic
+            tip_d.metin_uz = p.cur.uzunluk
+            ilerlet(p)
+        yoksa
+            eger p.cur.tur == lexer.Token_Turu.TANIMLAYICI
+                tip_d = dugum_yeni(Dugum_Turu.DUGUM_TIP_YAPI, p.cur.satir)
+                tip_d.metin_ptr = p.cur.baslangic
+                tip_d.metin_uz = p.cur.uzunluk
+                ilerlet(p)
+                eger op1_mi(p.cur, '.') == 1
+                    ilerlet(p)
+                    eger p.cur.tur != lexer.Token_Turu.TANIMLAYICI
+                        m_yn = "'.' sonrasi yapi adi bekleniyordu"
+                        hata_ver(p, m_yn, m_yn.uzunluk)
+                        dondur bos
+                    son
+                    tip_d.metin2_ptr = p.cur.baslangic
+                    tip_d.metin2_uz = p.cur.uzunluk
+                    ilerlet(p)
+                son
+            yoksa
+                m_y = "yeni sonrasi tur bekleniyordu"
+                hata_ver(p, m_y, m_y.uzunluk)
+                dondur bos
+            son
+        son
+        d = dugum_yeni(Dugum_Turu.DUGUM_YENI, sat)
+        d.sol = tip_d
+        eger op1_mi(p.cur, '[') == 1
+            ilerlet(p)
+            d.sag = ifade_coz(p)
+            m_k = "']' bekleniyordu"
+            bekle_op1(p, ']', m_k, m_k.uzunluk)
+        son
+        dondur d
+    son
+
+    eger p.cur.tur == lexer.Token_Turu.TIP
+        tip_d = dugum_yeni(Dugum_Turu.DUGUM_TIP_BN, sat)
+        tip_d.metin_ptr = p.cur.baslangic
+        tip_d.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        eger op1_mi(p.cur, '(') == 1
+            ilerlet(p)
+            e = ifade_coz(p)
+            m_cp = "')' bekleniyordu"
+            bekle_op1(p, ')', m_cp, m_cp.uzunluk)
+            d = dugum_yeni(Dugum_Turu.DUGUM_CAST, sat)
+            d.sol = tip_d
+            d.sag = e
+            dondur d
+        son
+        d = dugum_yeni(Dugum_Turu.DUGUM_TIP_LIT, sat)
+        d.sol = tip_d
+        dondur d
+    son
+
+    eger op1_mi(p.cur, '*') == 1
+        ilerlet(p)
+        tip_d = ptr_tip_coz(p, sat)
+        eger p.hata != 0
+            dondur bos
+        son
+        eger op1_mi(p.cur, '(') == 1
+            ilerlet(p)
+            e = ifade_coz(p)
+            m_cp2 = "')' bekleniyordu"
+            bekle_op1(p, ')', m_cp2, m_cp2.uzunluk)
+            d = dugum_yeni(Dugum_Turu.DUGUM_CAST, sat)
+            d.sol = tip_d
+            d.sag = e
+            dondur d
+        son
+        d = dugum_yeni(Dugum_Turu.DUGUM_TIP_LIT, sat)
+        d.sol = tip_d
+        dondur d
+    son
+
+    eger p.cur.tur == lexer.Token_Turu.TANIMLAYICI
+        k_i = "i"
+        k_u = "u"
+        eger (metin_esit(p.cur, k_i, k_i.uzunluk) == 1 veya metin_esit(p.cur, k_u, k_u.uzunluk) == 1) ve op1_mi(p.nxt, '(') == 1
+            d = dugum_yeni(Dugum_Turu.DUGUM_ISARET_CAST, sat)
+            eger metin_esit(p.cur, k_i, k_i.uzunluk) == 1
+                d.alt_tur = 1
+            yoksa
+                d.alt_tur = 0
+            son
+            ilerlet(p)
+            ilerlet(p)
+            d.sol = ifade_coz(p)
+            m_cp3 = "')' bekleniyordu"
+            bekle_op1(p, ')', m_cp3, m_cp3.uzunluk)
+            dondur d
+        son
+        d = dugum_yeni(Dugum_Turu.DUGUM_DEG, sat)
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        dondur d
+    son
+
+    eger op1_mi(p.cur, '(') == 1
+        ilerlet(p)
+        e = ifade_coz(p)
+        m_cp4 = "')' bekleniyordu"
+        bekle_op1(p, ')', m_cp4, m_cp4.uzunluk)
+        dondur e
+    son
+
+    eger op1_mi(p.cur, '[') == 1
+        ilerlet(p)
+        eger op1_mi(p.cur, ']') == 0
+            dongu
+                eger p.hata != 0
+                    dondur bos
+                son
+                e = ifade_coz(p)
+                eger bas == bos
+                    bas = e
+                    kuyruk = e
+                yoksa
+                    kuyruk.sonraki = e
+                    kuyruk = e
+                son
+                eger op1_mi(p.cur, ',') == 1
+                    ilerlet(p)
+                    devam
+                son
+                kir
+            son
+        son
+        m_kap = "']' bekleniyordu"
+        bekle_op1(p, ']', m_kap, m_kap.uzunluk)
+        d = dugum_yeni(Dugum_Turu.DUGUM_DIZI_LIT, sat)
+        d.ek = bas
+        dondur d
+    son
+
+    m_h = "ifade bekleniyordu"
+    hata_ver(p, m_h, m_h.uzunluk)
+    dondur bos
+son
+
+fonk *Dugum sonek_coz(p: *Parser)
+    e: *Dugum = birincil_coz(p)
+    d: *Dugum = bos
+    arg: *Dugum = bos
+    bas: *Dugum = bos
+    kuyruk: *Dugum = bos
+    sat: b32 = 0
+
+    dongu
+        eger p.hata != 0
+            dondur bos
+        son
+        sat = p.cur.satir
+
+        eger op1_mi(p.cur, '.') == 1
+            ilerlet(p)
+            eger p.cur.tur == lexer.Token_Turu.TIP
+                d = dugum_yeni(Dugum_Turu.DUGUM_PTR_OKU, p.cur.satir)
+                d.metin_ptr = p.cur.baslangic
+                d.metin_uz = p.cur.uzunluk
+                d.sol = e
+                ilerlet(p)
+                e = d
+                devam
+            son
+            eger p.cur.tur == lexer.Token_Turu.TANIMLAYICI
+                d = dugum_yeni(Dugum_Turu.DUGUM_ALAN, p.cur.satir)
+                d.metin_ptr = p.cur.baslangic
+                d.metin_uz = p.cur.uzunluk
+                d.sol = e
+                ilerlet(p)
+                e = d
+                devam
+            son
+            m_n = "'.' sonrasi alan adi veya bN bekleniyordu"
+            hata_ver(p, m_n, m_n.uzunluk)
+            dondur bos
+        son
+
+        eger op1_mi(p.cur, '[') == 1
+            ilerlet(p)
+            d = dugum_yeni(Dugum_Turu.DUGUM_INDEKS, sat)
+            d.sol = e
+            d.sag = ifade_coz(p)
+            m_k = "']' bekleniyordu"
+            bekle_op1(p, ']', m_k, m_k.uzunluk)
+            e = d
+            devam
+        son
+
+        eger op1_mi(p.cur, '(') == 1
+            ilerlet(p)
+            bas = bos
+            kuyruk = bos
+            eger op1_mi(p.cur, ')') == 0
+                dongu
+                    eger p.hata != 0
+                        dondur bos
+                    son
+                    arg = ifade_coz(p)
+                    eger bas == bos
+                        bas = arg
+                        kuyruk = arg
+                    yoksa
+                        kuyruk.sonraki = arg
+                        kuyruk = arg
+                    son
+                    eger op1_mi(p.cur, ',') == 1
+                        ilerlet(p)
+                        devam
+                    son
+                    kir
+                son
+            son
+            m_p = "')' bekleniyordu"
+            bekle_op1(p, ')', m_p, m_p.uzunluk)
+            d = dugum_yeni(Dugum_Turu.DUGUM_CAGRI, sat)
+            d.sol = e
+            d.ek = bas
+            e = d
+            devam
+        son
+
+        kir
+    son
+    dondur e
+son
+
+fonk *Dugum tekli_coz(p: *Parser)
+    sat: b32 = p.cur.satir
+    d: *Dugum = bos
+    k_degil = "degil"
+    eger kw_mi(p.cur, k_degil, k_degil.uzunluk) == 1
+        d = dugum_yeni(Dugum_Turu.DUGUM_TEKLI, sat)
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        d.sol = tekli_coz(p)
+        dondur d
+    son
+    eger op1_mi(p.cur, '-') == 1 veya op1_mi(p.cur, '~') == 1
+        d = dugum_yeni(Dugum_Turu.DUGUM_TEKLI, sat)
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        d.sol = tekli_coz(p)
+        dondur d
+    son
+    dondur sonek_coz(p)
+son
+
+fonk *Dugum carp_coz(p: *Parser)
+    sol: *Dugum = tekli_coz(p)
+    d: *Dugum = bos
+    dongu
+        eger p.hata != 0
+            dondur bos
+        son
+        eger op1_mi(p.cur, '*') == 1 veya op1_mi(p.cur, '/') == 1 veya op1_mi(p.cur, ';') == 1
+            d = dugum_yeni(Dugum_Turu.DUGUM_IKILI, p.cur.satir)
+            d.metin_ptr = p.cur.baslangic
+            d.metin_uz = p.cur.uzunluk
+            d.sol = sol
+            ilerlet(p)
+            d.sag = tekli_coz(p)
+            sol = d
+            devam
+        son
+        kir
+    son
+    dondur sol
+son
+
+fonk *Dugum topla_coz(p: *Parser)
+    sol: *Dugum = carp_coz(p)
+    d: *Dugum = bos
+    dongu
+        eger p.hata != 0
+            dondur bos
+        son
+        eger op1_mi(p.cur, '+') == 1 veya op1_mi(p.cur, '-') == 1
+            d = dugum_yeni(Dugum_Turu.DUGUM_IKILI, p.cur.satir)
+            d.metin_ptr = p.cur.baslangic
+            d.metin_uz = p.cur.uzunluk
+            d.sol = sol
+            ilerlet(p)
+            d.sag = carp_coz(p)
+            sol = d
+            devam
+        son
+        kir
+    son
+    dondur sol
+son
+
+fonk *Dugum kaydir_coz(p: *Parser)
+    sol: *Dugum = topla_coz(p)
+    d: *Dugum = bos
+    dongu
+        eger p.hata != 0
+            dondur bos
+        son
+        eger op2_mi(p.cur, '/', '/') == 1 veya op2_mi(p.cur, '\\', '\\') == 1
+            d = dugum_yeni(Dugum_Turu.DUGUM_IKILI, p.cur.satir)
+            d.metin_ptr = p.cur.baslangic
+            d.metin_uz = p.cur.uzunluk
+            d.sol = sol
+            ilerlet(p)
+            d.sag = topla_coz(p)
+            sol = d
+            devam
+        son
+        kir
+    son
+    dondur sol
+son
+
+fonk *Dugum bit_coz(p: *Parser)
+    sol: *Dugum = kaydir_coz(p)
+    d: *Dugum = bos
+    dongu
+        eger p.hata != 0
+            dondur bos
+        son
+        eger op1_mi(p.cur, '@') == 1 veya op1_mi(p.cur, '\\') == 1 veya op1_mi(p.cur, '#') == 1
+            d = dugum_yeni(Dugum_Turu.DUGUM_IKILI, p.cur.satir)
+            d.metin_ptr = p.cur.baslangic
+            d.metin_uz = p.cur.uzunluk
+            d.sol = sol
+            ilerlet(p)
+            d.sag = kaydir_coz(p)
+            sol = d
+            devam
+        son
+        kir
+    son
+    dondur sol
+son
+
+fonk *Dugum kars_coz(p: *Parser)
+    sol: *Dugum = bit_coz(p)
+    d: *Dugum = bos
+    is_kars: b32 = 0
+    eger op2_mi(p.cur, '=', '=') == 1 veya op2_mi(p.cur, '!', '=') == 1
+        is_kars = 1
+    son
+    eger op2_mi(p.cur, '<', '=') == 1 veya op2_mi(p.cur, '>', '=') == 1
+        is_kars = 1
+    son
+    eger op1_mi(p.cur, '<') == 1 veya op1_mi(p.cur, '>') == 1
+        is_kars = 1
+    son
+    eger is_kars == 1
+        d = dugum_yeni(Dugum_Turu.DUGUM_IKILI, p.cur.satir)
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        d.sol = sol
+        ilerlet(p)
+        d.sag = bit_coz(p)
+        dondur d
+    son
+    dondur sol
+son
+
+fonk *Dugum ve_coz(p: *Parser)
+    sol: *Dugum = kars_coz(p)
+    d: *Dugum = bos
+    k_ve = "ve"
+    dongu
+        eger p.hata != 0
+            dondur bos
+        son
+        eger kw_mi(p.cur, k_ve, k_ve.uzunluk) == 1
+            d = dugum_yeni(Dugum_Turu.DUGUM_IKILI, p.cur.satir)
+            d.metin_ptr = p.cur.baslangic
+            d.metin_uz = p.cur.uzunluk
+            d.sol = sol
+            ilerlet(p)
+            d.sag = kars_coz(p)
+            sol = d
+            devam
+        son
+        kir
+    son
+    dondur sol
+son
+
+umumi fonk *Dugum ifade_coz(p: *Parser)
+    sol: *Dugum = ve_coz(p)
+    d: *Dugum = bos
+    k_veya = "veya"
+    dongu
+        eger p.hata != 0
+            dondur bos
+        son
+        eger kw_mi(p.cur, k_veya, k_veya.uzunluk) == 1
+            d = dugum_yeni(Dugum_Turu.DUGUM_IKILI, p.cur.satir)
+            d.metin_ptr = p.cur.baslangic
+            d.metin_uz = p.cur.uzunluk
+            d.sol = sol
+            ilerlet(p)
+            d.sag = ve_coz(p)
+            sol = d
+            devam
+        son
+        kir
+    son
+    dondur sol
+son
+
+-- ---------------- Deyim ayrıştırma ----------------
+
+fonk *Dugum blok_coz(p: *Parser, yoksa_durdur: b32)
+    bas: *Dugum = bos
+    kuyruk: *Dugum = bos
+    st: *Dugum = bos
+    k_son = "son"
+    k_yoksa = "yoksa"
+
+    dongu
+        eger p.hata != 0
+            dondur bos
+        son
+        eger kw_mi(p.cur, k_son, k_son.uzunluk) == 1
+            kir
+        son
+        eger yoksa_durdur == 1 ve kw_mi(p.cur, k_yoksa, k_yoksa.uzunluk) == 1
+            kir
+        son
+        eger p.cur.tur == lexer.Token_Turu.SON
+            m = "'son' bulunamadi"
+            hata_ver(p, m, m.uzunluk)
+            dondur bos
+        son
+        st = deyim_coz(p)
+        eger st == bos veya p.hata != 0
+            dondur bos
+        son
+        eger bas == bos
+            bas = st
+            kuyruk = st
+        yoksa
+            kuyruk.sonraki = st
+            kuyruk = st
+        son
+    son
+    dondur bas
+son
+
+fonk *Dugum deyim_coz(p: *Parser)
+    sat: b32 = p.cur.satir
+    d: *Dugum = bos
+    sol: *Dugum = bos
+    k_son = "son"
+    m_son = "'son' bekleniyordu"
+
+    k_eger = "eger"
+    eger kw_mi(p.cur, k_eger, k_eger.uzunluk) == 1
+        ilerlet(p)
+        d = dugum_yeni(Dugum_Turu.DUGUM_EGER, sat)
+        d.sol = ifade_coz(p)
+        d.ek = blok_coz(p, 1)
+        k_yoksa = "yoksa"
+        eger kw_mi(p.cur, k_yoksa, k_yoksa.uzunluk) == 1
+            ilerlet(p)
+            d.sag = blok_coz(p, 0)
+        son
+        bekle_kw(p, k_son, k_son.uzunluk, m_son, m_son.uzunluk)
+        dondur d
+    son
+
+    k_dongu = "dongu"
+    eger kw_mi(p.cur, k_dongu, k_dongu.uzunluk) == 1
+        ilerlet(p)
+        d = dugum_yeni(Dugum_Turu.DUGUM_DONGU, sat)
+        d.ek = blok_coz(p, 0)
+        bekle_kw(p, k_son, k_son.uzunluk, m_son, m_son.uzunluk)
+        dondur d
+    son
+
+    k_kir = "kir"
+    eger kw_mi(p.cur, k_kir, k_kir.uzunluk) == 1
+        ilerlet(p)
+        dondur dugum_yeni(Dugum_Turu.DUGUM_KIR, sat)
+    son
+
+    k_devam = "devam"
+    eger kw_mi(p.cur, k_devam, k_devam.uzunluk) == 1
+        ilerlet(p)
+        dondur dugum_yeni(Dugum_Turu.DUGUM_DEVAM, sat)
+    son
+
+    k_dondur = "dondur"
+    eger kw_mi(p.cur, k_dondur, k_dondur.uzunluk) == 1
+        ilerlet(p)
+        d = dugum_yeni(Dugum_Turu.DUGUM_DONDUR, sat)
+        d.sol = ifade_coz(p)
+        dondur d
+    son
+
+    k_birak = "birak"
+    eger kw_mi(p.cur, k_birak, k_birak.uzunluk) == 1
+        ilerlet(p)
+        d = dugum_yeni(Dugum_Turu.DUGUM_BIRAK, sat)
+        d.sol = ifade_coz(p)
+        dondur d
+    son
+
+    k_unsafe = "unsafe"
+    eger kw_mi(p.cur, k_unsafe, k_unsafe.uzunluk) == 1
+        ilerlet(p)
+        d = dugum_yeni(Dugum_Turu.DUGUM_UNSAFE, sat)
+        d.ek = blok_coz(p, 0)
+        bekle_kw(p, k_son, k_son.uzunluk, m_son, m_son.uzunluk)
+        dondur d
+    son
+
+    k_sabit = "sabit"
+    k_kume = "kume"
+    eger kw_mi(p.cur, k_sabit, k_sabit.uzunluk) == 1 veya kw_mi(p.cur, k_kume, k_kume.uzunluk) == 1
+        m_sk = "'sabit' ve 'kume' yalnizca dosya seviyesinde kullanilir"
+        hata_ver(p, m_sk, m_sk.uzunluk)
+        dondur bos
+    son
+
+    eger p.cur.tur == lexer.Token_Turu.TANIMLAYICI ve op1_mi(p.nxt, ':') == 1
+        d = dugum_yeni(Dugum_Turu.DUGUM_DEGISKEN, sat)
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        ilerlet(p)
+        d.sol = tip_coz(p)
+        eger op1_mi(p.cur, '=') == 1
+            ilerlet(p)
+            d.sag = ifade_coz(p)
+        son
+        dondur d
+    son
+
+    sol = ifade_coz(p)
+    eger p.hata != 0
+        dondur bos
+    son
+    eger op1_mi(p.cur, '=') == 1
+        sat = p.cur.satir
+        ilerlet(p)
+        d = dugum_yeni(Dugum_Turu.DUGUM_ATAMA, sat)
+        d.sol = sol
+        d.sag = ifade_coz(p)
+        dondur d
+    son
+
+    d = dugum_yeni(Dugum_Turu.DUGUM_IFADE_DEYIM, sat)
+    d.sol = sol
+    dondur d
+son
+
+-- ---------------- Üst düzey tanımlar ----------------
+
+fonk *Dugum kume_coz(p: *Parser, erisim: b32)
+    sat: b32 = p.cur.satir
+    ilerlet(p)
+    eger p.cur.tur != lexer.Token_Turu.TANIMLAYICI
+        m_a = "kume adi bekleniyordu"
+        hata_ver(p, m_a, m_a.uzunluk)
+        dondur bos
+    son
+    kd: *Dugum = dugum_yeni(Dugum_Turu.DUGUM_KUME, sat)
+    kd.alt_tur = erisim
+    kd.metin_ptr = p.cur.baslangic
+    kd.metin_uz = p.cur.uzunluk
+    ilerlet(p)
+
+    bas: *Dugum = bos
+    kuyruk: *Dugum = bos
+    uye: *Dugum = bos
+    neg: b32 = 0
+    k_son = "son"
+
+    dongu
+        eger p.hata != 0
+            dondur bos
+        son
+        eger kw_mi(p.cur, k_son, k_son.uzunluk) == 1
+            kir
+        son
+        eger p.cur.tur == lexer.Token_Turu.SON
+            m_s = "'son' bulunamadi"
+            hata_ver(p, m_s, m_s.uzunluk)
+            dondur bos
+        son
+        eger p.cur.tur != lexer.Token_Turu.TANIMLAYICI
+            m_u = "kume uye adi bekleniyordu"
+            hata_ver(p, m_u, m_u.uzunluk)
+            dondur bos
+        son
+        uye = dugum_yeni(Dugum_Turu.DUGUM_KUME_UYE, p.cur.satir)
+        uye.metin_ptr = p.cur.baslangic
+        uye.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        eger op1_mi(p.cur, '=') == 1
+            ilerlet(p)
+            neg = 0
+            eger op1_mi(p.cur, '-') == 1
+                neg = 1
+                ilerlet(p)
+            son
+            eger p.cur.tur != lexer.Token_Turu.SAYI
+                m_n = "kume uye degeri sayi olmali"
+                hata_ver(p, m_n, m_n.uzunluk)
+                dondur bos
+            son
+            uye.alt_tur = 1
+            eger neg == 1
+                uye.deger = 0 - p.cur.deger
+            yoksa
+                uye.deger = p.cur.deger
+            son
+            ilerlet(p)
+        son
+        eger bas == bos
+            bas = uye
+            kuyruk = uye
+        yoksa
+            kuyruk.sonraki = uye
+            kuyruk = uye
+        son
+    son
+
+    m_son = "'son' bekleniyordu"
+    bekle_kw(p, k_son, k_son.uzunluk, m_son, m_son.uzunluk)
+    eger bas == bos
+        m_b = "kume en az bir uye almali"
+        hata_ver(p, m_b, m_b.uzunluk)
+        dondur bos
+    son
+    kd.ek = bas
+    dondur kd
+son
+
+fonk *Dugum yapi_coz(p: *Parser, erisim: b32)
+    sat: b32 = p.cur.satir
+    ilerlet(p)
+    eger p.cur.tur != lexer.Token_Turu.TANIMLAYICI
+        m_a = "yapi adi bekleniyordu"
+        hata_ver(p, m_a, m_a.uzunluk)
+        dondur bos
+    son
+    yd: *Dugum = dugum_yeni(Dugum_Turu.DUGUM_YAPI, sat)
+    yd.alt_tur = erisim
+    yd.metin_ptr = p.cur.baslangic
+    yd.metin_uz = p.cur.uzunluk
+    ilerlet(p)
+
+    bas: *Dugum = bos
+    kuyruk: *Dugum = bos
+    alan: *Dugum = bos
+    k_son = "son"
+
+    dongu
+        eger p.hata != 0
+            dondur bos
+        son
+        eger kw_mi(p.cur, k_son, k_son.uzunluk) == 1
+            kir
+        son
+        eger p.cur.tur == lexer.Token_Turu.SON
+            m_s = "'son' bulunamadi"
+            hata_ver(p, m_s, m_s.uzunluk)
+            dondur bos
+        son
+        eger p.cur.tur != lexer.Token_Turu.TANIMLAYICI
+            m_f = "yapi alan adi bekleniyordu"
+            hata_ver(p, m_f, m_f.uzunluk)
+            dondur bos
+        son
+        alan = dugum_yeni(Dugum_Turu.DUGUM_ALAN_TANIM, p.cur.satir)
+        alan.metin_ptr = p.cur.baslangic
+        alan.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        m_c = "':' bekleniyordu"
+        bekle_op1(p, ':', m_c, m_c.uzunluk)
+        alan.sol = tip_coz(p)
+        eger p.hata != 0
+            dondur bos
+        son
+        eger alan.sol.tur == Dugum_Turu.DUGUM_TIP_YAPI
+            m_t = "yapi alani bN, *bN, *yapi veya *fonk olmali"
+            hata_ver(p, m_t, m_t.uzunluk)
+            dondur bos
+        son
+        eger bas == bos
+            bas = alan
+            kuyruk = alan
+        yoksa
+            kuyruk.sonraki = alan
+            kuyruk = alan
+        son
+    son
+
+    m_son = "'son' bekleniyordu"
+    bekle_kw(p, k_son, k_son.uzunluk, m_son, m_son.uzunluk)
+    eger bas == bos
+        m_b = "yapi en az bir alan almali"
+        hata_ver(p, m_b, m_b.uzunluk)
+        dondur bos
+    son
+    yd.ek = bas
+    dondur yd
+son
+
+fonk *Dugum fonk_coz(p: *Parser, erisim: b32)
+    sat: b32 = p.cur.satir
+    ilerlet(p)
+    ret_t: *Dugum = tip_coz(p)
+    eger p.hata != 0
+        dondur bos
+    son
+    eger ret_t.tur == Dugum_Turu.DUGUM_TIP_YAPI
+        m_rt = "fonksiyon donus tipi bN veya pointer olmali"
+        hata_ver(p, m_rt, m_rt.uzunluk)
+        dondur bos
+    son
+    eger p.cur.tur != lexer.Token_Turu.TANIMLAYICI
+        m_ad = "fonksiyon adi bekleniyordu"
+        hata_ver(p, m_ad, m_ad.uzunluk)
+        dondur bos
+    son
+
+    fd: *Dugum = dugum_yeni(Dugum_Turu.DUGUM_FONK, sat)
+    fd.alt_tur = erisim
+    fd.metin_ptr = p.cur.baslangic
+    fd.metin_uz = p.cur.uzunluk
+    fd.sol = ret_t
+    ilerlet(p)
+
+    m_ac = "'(' bekleniyordu"
+    bekle_op1(p, '(', m_ac, m_ac.uzunluk)
+
+    p_bas: *Dugum = bos
+    p_kuyruk: *Dugum = bos
+    grup_bas: *Dugum = bos
+    prm: *Dugum = bos
+    pty: *Dugum = bos
+    gez: *Dugum = bos
+
+    eger op1_mi(p.cur, ')') == 0
+        dongu
+            eger p.hata != 0
+                dondur bos
+            son
+            grup_bas = bos
+            dongu
+                eger p.cur.tur != lexer.Token_Turu.TANIMLAYICI
+                    m_pa = "parametre adi bekleniyordu"
+                    hata_ver(p, m_pa, m_pa.uzunluk)
+                    dondur bos
+                son
+                prm = dugum_yeni(Dugum_Turu.DUGUM_PARAM, p.cur.satir)
+                prm.metin_ptr = p.cur.baslangic
+                prm.metin_uz = p.cur.uzunluk
+                ilerlet(p)
+                eger p_bas == bos
+                    p_bas = prm
+                    p_kuyruk = prm
+                yoksa
+                    p_kuyruk.sonraki = prm
+                    p_kuyruk = prm
+                son
+                eger grup_bas == bos
+                    grup_bas = prm
+                son
+                eger op1_mi(p.cur, ',') == 1
+                    ilerlet(p)
+                    devam
+                son
+                kir
+            son
+            m_cl = "':' bekleniyordu"
+            bekle_op1(p, ':', m_cl, m_cl.uzunluk)
+            pty = tip_coz(p)
+            eger p.hata != 0
+                dondur bos
+            son
+            eger pty.tur == Dugum_Turu.DUGUM_TIP_YAPI
+                m_ps = "yapi degeri parametresi yok; *yapi kullanin"
+                hata_ver(p, m_ps, m_ps.uzunluk)
+                dondur bos
+            son
+            gez = grup_bas
+            dongu
+                eger gez == bos
+                    kir
+                son
+                gez.sol = pty
+                gez = gez.sonraki
+            son
+            eger op1_mi(p.cur, ',') == 1
+                ilerlet(p)
+                devam
+            son
+            kir
+        son
+    son
+
+    m_kp = "')' bekleniyordu"
+    bekle_op1(p, ')', m_kp, m_kp.uzunluk)
+    fd.sag = p_bas
+    fd.ek = blok_coz(p, 0)
+    k_son = "son"
+    m_son = "'son' bekleniyordu"
+    bekle_kw(p, k_son, k_son.uzunluk, m_son, m_son.uzunluk)
+    dondur fd
+son
+
+fonk *Dugum ust_duzey_coz(p: *Parser)
+    sat: b32 = p.cur.satir
+    d: *Dugum = bos
+    erisim: b32 = 0
+    neg: b32 = 0
+    k_bas: *Dugum = bos
+    k_kuyruk: *Dugum = bos
+    k_oge: *Dugum = bos
+
+    k_ekle = "ekle"
+    eger kw_mi(p.cur, k_ekle, k_ekle.uzunluk) == 1
+        ilerlet(p)
+        al_ptr: *b8 = bos
+        al_uz: b64 = 0
+        eger p.cur.tur == lexer.Token_Turu.TANIMLAYICI
+            al_ptr = p.cur.baslangic
+            al_uz = p.cur.uzunluk
+            ilerlet(p)
+            m_ek_eq = "'=' bekleniyordu"
+            bekle_op1(p, '=', m_ek_eq, m_ek_eq.uzunluk)
+            eger p.hata != 0
+                dondur bos
+            son
+        son
+        eger p.cur.tur != lexer.Token_Turu.METIN
+            m_ek = "ekle sonrasi modul yolu metin olmali"
+            hata_ver(p, m_ek, m_ek.uzunluk)
+            dondur bos
+        son
+        d = dugum_yeni(Dugum_Turu.DUGUM_EKLE, sat)
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        d.metin2_ptr = al_ptr
+        d.metin2_uz = al_uz
+        ilerlet(p)
+        dondur d
+    son
+
+    k_umumi = "umumi"
+    k_mahrem = "mahrem"
+    eger kw_mi(p.cur, k_umumi, k_umumi.uzunluk) == 1
+        erisim = 1
+        ilerlet(p)
+    yoksa
+        eger kw_mi(p.cur, k_mahrem, k_mahrem.uzunluk) == 1
+            erisim = 0
+            ilerlet(p)
+        son
+    son
+
+    k_sabit = "sabit"
+    eger kw_mi(p.cur, k_sabit, k_sabit.uzunluk) == 1
+        ilerlet(p)
+        eger p.cur.tur != lexer.Token_Turu.TANIMLAYICI
+            m_sa = "sabit adi bekleniyordu"
+            hata_ver(p, m_sa, m_sa.uzunluk)
+            dondur bos
+        son
+        d = dugum_yeni(Dugum_Turu.DUGUM_SABIT, sat)
+        d.alt_tur = erisim
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        eger op1_mi(p.cur, '[') == 1
+            ilerlet(p)
+            dongu
+                eger p.cur.tur != lexer.Token_Turu.TANIMLAYICI
+                    m_kp = "sabit kapsam fonksiyon adi bekleniyordu"
+                    hata_ver(p, m_kp, m_kp.uzunluk)
+                    dondur bos
+                son
+                k_oge = dugum_yeni(Dugum_Turu.DUGUM_DEG, p.cur.satir)
+                k_oge.metin_ptr = p.cur.baslangic
+                k_oge.metin_uz = p.cur.uzunluk
+                ilerlet(p)
+                eger k_bas == bos
+                    k_bas = k_oge
+                    k_kuyruk = k_oge
+                yoksa
+                    k_kuyruk.sonraki = k_oge
+                    k_kuyruk = k_oge
+                son
+                eger op1_mi(p.cur, ',') == 1
+                    ilerlet(p)
+                    devam
+                son
+                kir
+            son
+            m_rb = "']' bekleniyordu"
+            bekle_op1(p, ']', m_rb, m_rb.uzunluk)
+            d.ek = k_bas
+        son
+        m_eq = "'=' bekleniyordu"
+        bekle_op1(p, '=', m_eq, m_eq.uzunluk)
+        neg = 0
+        eger op1_mi(p.cur, '-') == 1
+            neg = 1
+            ilerlet(p)
+        son
+        k_bos = "bos"
+        eger p.cur.tur == lexer.Token_Turu.SAYI veya p.cur.tur == lexer.Token_Turu.KARAKTER
+            eger neg == 1
+                d.deger = 0 - p.cur.deger
+            yoksa
+                d.deger = p.cur.deger
+            son
+            ilerlet(p)
+            dondur d
+        son
+        eger neg == 0 ve kw_mi(p.cur, k_bos, k_bos.uzunluk) == 1
+            d.deger = 0
+            ilerlet(p)
+            dondur d
+        son
+        m_sv = "sabit degeri sayisal literal olmali"
+        hata_ver(p, m_sv, m_sv.uzunluk)
+        dondur bos
+    son
+
+    k_kume = "kume"
+    eger kw_mi(p.cur, k_kume, k_kume.uzunluk) == 1
+        dondur kume_coz(p, erisim)
+    son
+
+    k_fonk = "fonk"
+    eger kw_mi(p.cur, k_fonk, k_fonk.uzunluk) == 1
+        dondur fonk_coz(p, erisim)
+    son
+
+    k_yapi = "yapi"
+    eger kw_mi(p.cur, k_yapi, k_yapi.uzunluk) == 1
+        dondur yapi_coz(p, erisim)
+    son
+
+    eger p.cur.tur == lexer.Token_Turu.TANIMLAYICI ve op1_mi(p.nxt, ':') == 1
+        d = dugum_yeni(Dugum_Turu.DUGUM_DEGISKEN, p.cur.satir)
+        d.alt_tur = erisim
+        d.metin_ptr = p.cur.baslangic
+        d.metin_uz = p.cur.uzunluk
+        ilerlet(p)
+        ilerlet(p)
+        d.sol = tip_coz(p)
+        eger op1_mi(p.cur, '=') == 1
+            ilerlet(p)
+            d.sag = ifade_coz(p)
+        son
+        dondur d
+    son
+
+    eger p.cur.tur == lexer.Token_Turu.TANIMLAYICI
+        sol_d: *Dugum = ifade_coz(p)
+        eger p.hata != 0
+            dondur bos
+        son
+        eger op1_mi(p.cur, '=') == 1 ve sol_d.tur == Dugum_Turu.DUGUM_DEG
+            ilerlet(p)
+            d = dugum_yeni(Dugum_Turu.DUGUM_ATAMA, sat)
+            d.alt_tur = erisim
+            d.sol = sol_d
+            d.sag = ifade_coz(p)
+            dondur d
+        son
+        m_g = "dosya seviyesinde yalnizca tanim veya atama bulunabilir"
+        hata_ver(p, m_g, m_g.uzunluk)
+        dondur bos
+    son
+
+    m_u = "beklenmeyen ust duzey oge"
+    hata_ver(p, m_u, m_u.uzunluk)
+    dondur bos
+son
+
+umumi fonk *Dugum program_coz(p: *Parser)
+    kok: *Dugum = dugum_yeni(Dugum_Turu.DUGUM_PROGRAM, 1)
+    bas: *Dugum = bos
+    kuyruk: *Dugum = bos
+    oge: *Dugum = bos
+
+    dongu
+        eger p.hata != 0
+            dondur bos
+        son
+        eger p.cur.tur == lexer.Token_Turu.SON
+            kir
+        son
+        oge = ust_duzey_coz(p)
+        eger oge == bos veya p.hata != 0
+            dondur bos
+        son
+        eger bas == bos
+            bas = oge
+            kuyruk = oge
+        yoksa
+            kuyruk.sonraki = oge
+            kuyruk = oge
+        son
+    son
+    kok.ek = bas
+    dondur kok
+son

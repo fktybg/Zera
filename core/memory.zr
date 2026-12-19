@@ -1,0 +1,43 @@
+-- core/memory.zr — ham bellek işlemleri (*b8 üzerinde)
+
+umumi fonk *b8 kop(hedef: *b8, kaynak: *b8, n: b64)
+    i: b64 = 0
+    dongu
+        eger i == n
+            kir
+        son
+        hedef[i] = kaynak[i]
+        i = i + 1
+    son
+    dondur hedef
+son
+
+umumi fonk *b8 dlr(hedef: *b8, deger: b8, n: b64)
+    i: b64 = 0
+    dongu
+        eger i == n
+            kir
+        son
+        hedef[i] = deger
+        i = i + 1
+    son
+    dondur hedef
+son
+
+umumi fonk *b8 sfa(hedef: *b8, n: b64)
+    dondur dlr(hedef, 0, n)
+son
+
+umumi fonk b64 karsi(a: *b8, b: *b8, n: b64)
+    i: b64 = 0
+    dongu
+        eger i == n
+            kir
+        son
+        eger a[i] != b[i]
+            dondur b64(a[i]) - b64(b[i])
+        son
+        i = i + 1
+    son
+    dondur 0
+son

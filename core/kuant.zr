@@ -1,0 +1,402 @@
+-- core/kuant.zr: sifir bagimlilikli, heap kullanmayan Kuant v1 cozucu
+
+umumi kume Kuant_Hata
+    TAMAM = 0
+    BITTI = 1
+    HATALI_ARG = 2
+    HATALI_BAYRAK = 3
+    HATALI_GENISLIK = 4
+    HATALI_TABLO = 5
+    HATALI_SINIR = 6
+    HATALI_AYKIRI = 7
+    HATALI_DOLGU = 8
+son
+
+umumi kume Kuant_Bayrak
+    ARTIK = 1
+    AYKIRI = 2
+    HAM = 4
+son
+
+umumi kume BTablo_Tur
+    B8_U = 1
+    B16_U = 2
+    B32_U = 3
+    B64_U = 4
+son
+
+-- 64-bit hedefte dogal hizalamayla 16 bayt
+umumi yapi BTablo
+    veri_ptr: *b8
+    eleman_say: b16
+    tur: b8
+son
+
+-- 64-bit hedefte dogal hizalamayla 32 bayt
+-- kod_ofset / artik_ofset / aykiri_ofset: dis tampon basina gore b32 (en fazla 4 GiB)
+umumi yapi GrupTanim
+    taban: b64
+    grup_uzunluk: b32
+    aykiri_say: b32
+    kod_ofset: b32
+    artik_ofset: b32
+    aykiri_ofset: b32
+    bayrak: b8
+    bit_gen: b8
+    artik_bayt: b8
+    tablo_id: b8
+son
+
+-- Heap ayirmadan sirali (on-the-fly) grup cozucu
+umumi yapi AkisCozucu
+    kod_ptr: *b8
+    artik_ptr: *b8
+    aykiri_ptr: *b8
+    tablo_ptr: *b8
+    taban: b64
+    grup_uzunluk: b32
+    aykiri_say: b32
+    indeks: b32
+    aykiri_sira: b32
+    bayrak: b8
+    bit_gen: b8
+    artik_bayt: b8
+    tablo_tur: b8
+son
+
+umumi fonk b64 tablo_deger_oku(veri_ptr: *b8, tur: b8, indeks: b64)
+    p: *b8 = bos
+    eger tur == BTablo_Tur.B8_U
+        p = be(veri_ptr, indeks)
+        dondur b64(p.b8)
+    son
+    eger tur == BTablo_Tur.B16_U
+        p = be(veri_ptr, indeks * 2)
+        dondur b64(p.b16)
+    son
+    eger tur == BTablo_Tur.B32_U
+        p = be(veri_ptr, indeks * 4)
+        dondur b64(p.b32)
+    son
+    eger tur == BTablo_Tur.B64_U
+        p = be(veri_ptr, indeks * 8)
+        dondur p.b64
+    son
+    dondur 0
+son
+
+fonk b64 artik_isaretli_oku(artik_ptr: *b8, artik_bayt: b8, indeks: b64)
+    p: *b8 = bos
+    v: b64 = 0
+    eger artik_bayt == 1
+        p = be(artik_ptr, indeks)
+        v = b64(p.b8)
+        eger u(v) >= 128
+            v = v - 256
+        son
+        dondur v
+    son
+    eger artik_bayt == 2
+        p = be(artik_ptr, indeks * 2)
+        v = b64(p.b16)
+        eger u(v) >= 32768
+            v = v - 65536
+        son
+        dondur v
+    son
+    eger artik_bayt == 4
+        p = be(artik_ptr, indeks * 4)
+        v = b64(p.b32)
+        eger u(v) >= 2147483648
+            v = v - 4294967296
+        son
+        dondur v
+    son
+    dondur 0
+son
+
+fonk b64 ham_deger_oku(kod_ptr: *b8, bit_gen: b8, indeks: b64)
+    p: *b8 = bos
+    eger bit_gen == 8
+        p = be(kod_ptr, indeks)
+        dondur b64(p.b8)
+    son
+    eger bit_gen == 16
+        p = be(kod_ptr, indeks * 2)
+        dondur b64(p.b16)
+    son
+    eger bit_gen == 32
+        p = be(kod_ptr, indeks * 4)
+        dondur b64(p.b32)
+    son
+    eger bit_gen == 64
+        p = be(kod_ptr, indeks * 8)
+        dondur p.b64
+    son
+    dondur 0
+son
+
+umumi fonk b32 akis_kur(ac: *AkisCozucu, g: *GrupTanim, tablo: *BTablo, kod_buf: *b8, kod_buf_uz: b64, artik_buf: *b8, artik_buf_uz: b64, aykiri_buf: *b8, aykiri_buf_uz: b64)
+    eger ac == bos veya g == bos
+        dondur Kuant_Hata.HATALI_ARG
+    son
+
+    bayrak: b64 = b64(g.bayrak)
+    eger u(bayrak) > 7
+        dondur Kuant_Hata.HATALI_BAYRAK
+    son
+
+    ham_mi: b32 = 0
+    artik_mi: b32 = 0
+    aykiri_mi: b32 = 0
+    eger (u(bayrak) @ b64(Kuant_Bayrak.HAM)) != 0
+        ham_mi = 1
+    son
+    eger (u(bayrak) @ b64(Kuant_Bayrak.ARTIK)) != 0
+        artik_mi = 1
+    son
+    eger (u(bayrak) @ b64(Kuant_Bayrak.AYKIRI)) != 0
+        aykiri_mi = 1
+    son
+
+    guz: b64 = b64(g.grup_uzunluk)
+    kof: b64 = b64(g.kod_ofset)
+
+    eger ham_mi == 1
+        eger artik_mi == 1 veya aykiri_mi == 1
+            dondur Kuant_Hata.HATALI_BAYRAK
+        son
+        eger g.bit_gen != 8 ve g.bit_gen != 16 ve g.bit_gen != 32 ve g.bit_gen != 64
+            dondur Kuant_Hata.HATALI_GENISLIK
+        son
+        elem_bayt: b64 = u(b64(g.bit_gen)) / 8
+        toplam_ham: b64 = guz * elem_bayt
+        eger u(kof) > u(kod_buf_uz)
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        eger u(toplam_ham) > u(kod_buf_uz - kof)
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        eger u(toplam_ham) > 0 ve kod_buf == bos
+            dondur Kuant_Hata.HATALI_ARG
+        son
+        eger kod_buf != bos
+            ac.kod_ptr = be(kod_buf, kof)
+        yoksa
+            ac.kod_ptr = bos
+        son
+        ac.artik_ptr = bos
+        ac.aykiri_ptr = bos
+        ac.tablo_ptr = bos
+        ac.taban = 0
+        ac.grup_uzunluk = g.grup_uzunluk
+        ac.aykiri_say = 0
+        ac.indeks = 0
+        ac.aykiri_sira = 0
+        ac.bayrak = g.bayrak
+        ac.bit_gen = g.bit_gen
+        ac.artik_bayt = 0
+        ac.tablo_tur = 0
+        dondur Kuant_Hata.TAMAM
+    son
+
+    eger g.bit_gen != 4
+        dondur Kuant_Hata.HATALI_GENISLIK
+    son
+    eger tablo == bos veya tablo.veri_ptr == bos
+        dondur Kuant_Hata.HATALI_TABLO
+    son
+    eger u(b64(tablo.eleman_say)) < 16
+        dondur Kuant_Hata.HATALI_TABLO
+    son
+    eger tablo.tur != BTablo_Tur.B8_U ve tablo.tur != BTablo_Tur.B16_U ve tablo.tur != BTablo_Tur.B32_U ve tablo.tur != BTablo_Tur.B64_U
+        dondur Kuant_Hata.HATALI_TABLO
+    son
+
+    ays: b64 = b64(g.aykiri_say)
+    eger aykiri_mi == 1 ve u(ays) == 0
+        dondur Kuant_Hata.HATALI_BAYRAK
+    son
+    eger aykiri_mi == 0 ve u(ays) != 0
+        dondur Kuant_Hata.HATALI_BAYRAK
+    son
+
+    kod_bayt: b64 = (u(guz) + 1) / 2
+    eger u(kof) > u(kod_buf_uz)
+        dondur Kuant_Hata.HATALI_SINIR
+    son
+    eger u(kod_bayt) > u(kod_buf_uz - kof)
+        dondur Kuant_Hata.HATALI_SINIR
+    son
+    eger u(kod_bayt) > 0 ve kod_buf == bos
+        dondur Kuant_Hata.HATALI_ARG
+    son
+
+    kp: *b8 = bos
+    eger kod_buf != bos
+        kp = be(kod_buf, kof)
+    son
+
+    -- Tek sayili grup uzunlugunda son baytin kullanilmayan ust nibble'i 0 olmali
+    eger u(guz) > 0 ve (u(guz) @ 1) == 1
+        son_bp: *b8 = be(kp, kod_bayt - 1)
+        eger (u(b64(son_bp.b8)) / 16) != 0
+            dondur Kuant_Hata.HATALI_DOLGU
+        son
+    son
+
+    ap: *b8 = bos
+    eger artik_mi == 1
+        eger g.artik_bayt != 1 ve g.artik_bayt != 2 ve g.artik_bayt != 4
+            dondur Kuant_Hata.HATALI_GENISLIK
+        son
+        aof: b64 = b64(g.artik_ofset)
+        artik_top: b64 = guz * b64(g.artik_bayt)
+        eger u(aof) > u(artik_buf_uz)
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        eger u(artik_top) > u(artik_buf_uz - aof)
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        eger u(artik_top) > 0 ve artik_buf == bos
+            dondur Kuant_Hata.HATALI_ARG
+        son
+        eger artik_buf != bos
+            ap = be(artik_buf, aof)
+        son
+    son
+
+    ayp: *b8 = bos
+    eger aykiri_mi == 1
+        ayof: b64 = b64(g.aykiri_ofset)
+        ay_top: b64 = ays * 12
+        eger u(ayof) > u(aykiri_buf_uz)
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        eger u(ay_top) > u(aykiri_buf_uz - ayof)
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        eger aykiri_buf == bos
+            dondur Kuant_Hata.HATALI_ARG
+        son
+        ayp = be(aykiri_buf, ayof)
+
+        -- Aykiri indeksleri grup ici, kesin artan ve benzersiz olmali
+        k: b64 = 0
+        onceki: b64 = 0
+        ip: *b8 = bos
+        idx: b64 = 0
+        dongu
+            eger u(k) >= u(ays)
+                kir
+            son
+            ip = be(ayp, k * 12)
+            idx = b64(ip.b32)
+            eger u(idx) >= u(guz)
+                dondur Kuant_Hata.HATALI_AYKIRI
+            son
+            eger u(k) > 0 ve u(idx) <= u(onceki)
+                dondur Kuant_Hata.HATALI_AYKIRI
+            son
+            onceki = idx
+            k = k + 1
+        son
+    son
+
+    ac.kod_ptr = kp
+    ac.artik_ptr = ap
+    ac.aykiri_ptr = ayp
+    ac.tablo_ptr = tablo.veri_ptr
+    ac.taban = g.taban
+    ac.grup_uzunluk = g.grup_uzunluk
+    ac.aykiri_say = g.aykiri_say
+    ac.indeks = 0
+    ac.aykiri_sira = 0
+    ac.bayrak = g.bayrak
+    ac.bit_gen = g.bit_gen
+    ac.artik_bayt = g.artik_bayt
+    ac.tablo_tur = tablo.tur
+    dondur Kuant_Hata.TAMAM
+son
+
+umumi fonk b32 sonraki_oku(ac: *AkisCozucu, out: *b64)
+    eger ac == bos veya out == bos
+        dondur Kuant_Hata.HATALI_ARG
+    son
+    eger u(b64(ac.indeks)) >= u(b64(ac.grup_uzunluk))
+        dondur Kuant_Hata.BITTI
+    son
+
+    idx: b64 = b64(ac.indeks)
+    bayrak: b64 = b64(ac.bayrak)
+
+    eger (u(bayrak) @ b64(Kuant_Bayrak.HAM)) != 0
+        out.b64 = ham_deger_oku(ac.kod_ptr, ac.bit_gen, idx)
+        ac.indeks = ac.indeks + 1
+        dondur Kuant_Hata.TAMAM
+    son
+
+    eger (u(bayrak) @ b64(Kuant_Bayrak.AYKIRI)) != 0 ve u(b64(ac.aykiri_sira)) < u(b64(ac.aykiri_say))
+        ao: b64 = b64(ac.aykiri_sira) * 12
+        aip: *b8 = be(ac.aykiri_ptr, ao)
+        eger u(b64(aip.b32)) == u(idx)
+            avp: *b8 = be(ac.aykiri_ptr, ao + 4)
+            out.b64 = avp.b64
+            ac.aykiri_sira = ac.aykiri_sira + 1
+            ac.indeks = ac.indeks + 1
+            dondur Kuant_Hata.TAMAM
+        son
+    son
+
+    bp: *b8 = be(ac.kod_ptr, u(idx) / 2)
+    bv: b64 = b64(bp.b8)
+    kod: b64 = 0
+    eger (u(idx) @ 1) == 0
+        kod = u(bv) @ 15
+    yoksa
+        kod = (u(bv) / 16) @ 15
+    son
+
+    val: b64 = ac.taban + tablo_deger_oku(ac.tablo_ptr, ac.tablo_tur, kod)
+    eger (u(bayrak) @ b64(Kuant_Bayrak.ARTIK)) != 0
+        val = val + artik_isaretli_oku(ac.artik_ptr, ac.artik_bayt, idx)
+    son
+
+    ac.indeks = ac.indeks + 1
+    out.b64 = val
+    dondur Kuant_Hata.TAMAM
+son
+
+umumi fonk b32 grup_coz(g: *GrupTanim, tablo: *BTablo, kod_buf: *b8, kod_buf_uz: b64, artik_buf: *b8, artik_buf_uz: b64, aykiri_buf: *b8, aykiri_buf_uz: b64, cikti: *b64, cikti_uz: b64)
+    eger g == bos
+        dondur Kuant_Hata.HATALI_ARG
+    son
+    guz: b64 = b64(g.grup_uzunluk)
+    eger u(cikti_uz) < u(guz)
+        dondur Kuant_Hata.HATALI_SINIR
+    son
+    eger u(guz) > 0 ve cikti == bos
+        dondur Kuant_Hata.HATALI_ARG
+    son
+
+    ac: AkisCozucu
+    rc: b32 = akis_kur(adres(ac), g, tablo, kod_buf, kod_buf_uz, artik_buf, artik_buf_uz, aykiri_buf, aykiri_buf_uz)
+    eger rc != Kuant_Hata.TAMAM
+        dondur rc
+    son
+
+    i: b64 = 0
+    val: b64 = 0
+    dongu
+        eger u(i) >= u(guz)
+            kir
+        son
+        rc = sonraki_oku(adres(ac), adres(val))
+        eger rc != Kuant_Hata.TAMAM
+            dondur rc
+        son
+        cikti[i] = val
+        i = i + 1
+    son
+    dondur Kuant_Hata.TAMAM
+son

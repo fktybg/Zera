@@ -1,0 +1,50 @@
+-- core/io.zr — dosya I/O, sistem() üzerinde, sıfır runtime
+
+kume Ac_Bayragi
+    YALNIZCA_OKU = 0
+    SADE_YAZ = 1
+    YARAT = 64
+son
+
+umumi fonk b64 ac(yol: *b8, bayrak: b32, izin: b32)
+    dondur sistem(2, yol, bayrak, izin)
+son
+
+umumi fonk b64 oku(fd: b64, tampon: *b8, sayi: b64)
+    dondur sistem(0, fd, tampon, sayi)
+son
+
+umumi fonk b64 yaz(fd: b64, tampon: *b8, sayi: b64)
+    dondur sistem(1, fd, tampon, sayi)
+son
+
+umumi fonk b64 kapat(fd: b64)
+    dondur sistem(3, fd)
+son
+
+-- NULL-sonlu yol hazırla (open gibi C uyumlu syscall'lar için)
+umumi fonk b64 uzunluk_sifira(harf: *b8)
+    n = 0
+    dongu
+        eger harf[n] == 0
+            kir
+        son
+        n = n + 1
+    son
+    dondur n
+son
+
+umumi fonk *b8 yol_sifirli(kaynak: *b8)
+    n = uzunluk_sifira(kaynak)
+    hedef = yeni b8[n + 1]
+    i = 0
+    dongu
+        eger i == n
+            kir
+        son
+        hedef[i] = kaynak[i]
+        i = i + 1
+    son
+    hedef[n] = 0
+    dondur hedef
+son
