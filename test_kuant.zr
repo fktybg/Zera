@@ -6,8 +6,360 @@ fonk *b8 sayfa_al()
     dondur *b8(p)
 son
 
+fonk *b8 bellek_al(boy: b64)
+    p: b64 = sistem(9, 0, boy, 3, 34, 0 - 1, 0)
+    dondur *b8(p)
+son
+
+fonk b32 bellek_birak(p: *b8, boy: b64)
+    sistem(11, b64(p), boy, 0, 0, 0, 0)
+    dondur 0
+son
+
 fonk b32 sayfa_birak(p: *b8)
     sistem(11, b64(p), 4096, 0, 0, 0, 0)
+    dondur 0
+son
+
+fonk *b64 t_veri_dilim(p: *b64, i0: b64)
+    dondur *b64(b64(be(*b8(b64(p)), i0 // 3)))
+son
+
+fonk *kuant.GrupTanim t_grup_dilim(p: *kuant.GrupTanim, i0: b64)
+    dondur *kuant.GrupTanim(b64(be(*b8(b64(p)), i0 * boyut(kuant.GrupTanim))))
+son
+
+fonk b32 kodla_coz_test(bel2: *b8)
+    girdi: *b64 = *b64(b64(be(bel2, 0)))
+    cikti2: *b64 = *b64(b64(be(bel2, 3072)))
+    gruplar: *kuant.GrupTanim = *kuant.GrupTanim(b64(be(bel2, 6144)))
+    pkod: *b8 = be(bel2, 7168)
+    partik: *b8 = be(bel2, 10240)
+    paykiri: *b8 = be(bel2, 13312)
+    ptbl: *b8 = be(bel2, 15360)
+
+    -- B16_U ortak tablo: [0, 10, 20, ..., 150]
+    c: b64 = 0
+    tq: *b8 = bos
+    dongu
+        eger u(c) >= 16
+            kir
+        son
+        tq = be(ptbl, c // 1)
+        tq.b16 = b16(c * 10)
+        c = c + 1
+    son
+    bt: kuant.BTablo
+    bt.veri_ptr = ptbl
+    bt.eleman_say = 16
+    bt.tur = kuant.BTablo_Tur.B16_U
+
+    kt_k: kuant.KodTampon
+    kt_a: kuant.KodTampon
+    kt_y: kuant.KodTampon
+    ge: kuant.GrupTanim
+    rc: b32 = 0
+    i0: b64 = 0
+
+    -- 9) Tek uzunluk (7), negatif taban, 1B artik + 1 yuksek aykiri, kirli tampon ust nibble kontrolu
+    kuant.kod_tampon_kur(adres(kt_k), pkod, 3072)
+    kuant.kod_tampon_kur(adres(kt_a), partik, 3072)
+    kuant.kod_tampon_kur(adres(kt_y), paykiri, 2048)
+    tq = be(pkod, 3)
+    tq.b8 = 255
+
+    girdi[0] = 0 - 1000
+    girdi[1] = 0 - 989
+    girdi[2] = 0 - 950
+    girdi[3] = 999999
+    girdi[4] = 0 - 920
+    girdi[5] = 0 - 851
+    girdi[6] = 0 - 900
+
+    rc = kuant.grup_kodla(girdi, 7, adres(bt), 0, 1, 1, 0, adres(ge), adres(kt_k), adres(kt_a), adres(kt_y))
+    eger rc != kuant.Kuant_Hata.TAMAM
+        dondur 60
+    son
+    eger ge.artik_bayt != 1 veya ge.aykiri_say != 1
+        dondur 61
+    son
+    tq = be(pkod, 3)
+    eger (u(b64(tq.b8)) \\ 4) != 0
+        dondur 62
+    son
+    rc = kuant.grup_coz(adres(ge), adres(bt), pkod, kt_k.yazilan, partik, kt_a.yazilan, paykiri, kt_y.yazilan, cikti2, 7)
+    eger rc != kuant.Kuant_Hata.TAMAM
+        dondur 63
+    son
+    i0 = 0
+    dongu
+        eger u(i0) >= 7
+            kir
+        son
+        eger cikti2[i0] != girdi[i0]
+            dondur 64
+        son
+        i0 = i0 + 1
+    son
+
+    -- 10) Tek dusuk aykiri: inlier min ile 4B -> 1B dususu
+    kuant.kod_tampon_kur(adres(kt_k), pkod, 3072)
+    kuant.kod_tampon_kur(adres(kt_a), partik, 3072)
+    kuant.kod_tampon_kur(adres(kt_y), paykiri, 2048)
+    girdi[0] = 0 - 500000
+    i0 = 1
+    dongu
+        eger u(i0) >= 32
+            kir
+        son
+        girdi[i0] = 1000 + ((i0 @ 15) * 10) + ((i0 @ 3) - 1)
+        i0 = i0 + 1
+    son
+    rc = kuant.grup_kodla(girdi, 32, adres(bt), 0, 1, 1, 0, adres(ge), adres(kt_k), adres(kt_a), adres(kt_y))
+    eger rc != kuant.Kuant_Hata.TAMAM veya ge.artik_bayt != 1 veya ge.aykiri_say != 1 veya ge.taban != 999
+        dondur 65
+    son
+    rc = kuant.grup_coz(adres(ge), adres(bt), pkod, kt_k.yazilan, partik, kt_a.yazilan, paykiri, kt_y.yazilan, cikti2, 32)
+    eger rc != kuant.Kuant_Hata.TAMAM
+        dondur 66
+    son
+    i0 = 0
+    dongu
+        eger u(i0) >= 32
+            kir
+        son
+        eger cikti2[i0] != girdi[i0]
+            dondur 67
+        son
+        i0 = i0 + 1
+    son
+
+    -- 11) Cift dusuk aykiri
+    kuant.kod_tampon_kur(adres(kt_k), pkod, 3072)
+    kuant.kod_tampon_kur(adres(kt_a), partik, 3072)
+    kuant.kod_tampon_kur(adres(kt_y), paykiri, 2048)
+    girdi[0] = 1000
+    girdi[3] = 0 - 500000
+    girdi[19] = 0 - 500000
+    rc = kuant.grup_kodla(girdi, 32, adres(bt), 0, 1, 1, 0, adres(ge), adres(kt_k), adres(kt_a), adres(kt_y))
+    eger rc != kuant.Kuant_Hata.TAMAM veya ge.artik_bayt != 1 veya ge.aykiri_say != 2
+        dondur 68
+    son
+    rc = kuant.grup_coz(adres(ge), adres(bt), pkod, kt_k.yazilan, partik, kt_a.yazilan, paykiri, kt_y.yazilan, cikti2, 32)
+    eger rc != kuant.Kuant_Hata.TAMAM
+        dondur 69
+    son
+    i0 = 0
+    dongu
+        eger u(i0) >= 32
+            kir
+        son
+        eger cikti2[i0] != girdi[i0]
+            dondur 70
+        son
+        i0 = i0 + 1
+    son
+
+    -- 12) is_mi=0 buyuk b64 degerler (isaretsiz min ve aykiri)
+    kuant.kod_tampon_kur(adres(kt_k), pkod, 3072)
+    kuant.kod_tampon_kur(adres(kt_a), partik, 3072)
+    kuant.kod_tampon_kur(adres(kt_y), paykiri, 2048)
+    girdi[0] = 5000000000
+    girdi[1] = 5000000010
+    girdi[2] = 5000000022
+    girdi[3] = 5000200000
+    rc = kuant.grup_kodla(girdi, 4, adres(bt), 0, 0, 1, 0, adres(ge), adres(kt_k), adres(kt_a), adres(kt_y))
+    eger rc != kuant.Kuant_Hata.TAMAM
+        dondur 71
+    son
+    rc = kuant.grup_coz(adres(ge), adres(bt), pkod, kt_k.yazilan, partik, kt_a.yazilan, paykiri, kt_y.yazilan, cikti2, 4)
+    eger rc != kuant.Kuant_Hata.TAMAM
+        dondur 72
+    son
+    i0 = 0
+    dongu
+        eger u(i0) >= 4
+            kir
+        son
+        eger cikti2[i0] != girdi[i0]
+            dondur 73
+        son
+        i0 = i0 + 1
+    son
+
+    -- 13) HAM 32-bit geri donus + negatif degerde 32-bit HAM kirpma engeli
+    kuant.kod_tampon_kur(adres(kt_k), pkod, 3072)
+    kuant.kod_tampon_kur(adres(kt_a), partik, 3072)
+    kuant.kod_tampon_kur(adres(kt_y), paykiri, 2048)
+    i0 = 0
+    dongu
+        eger u(i0) >= 32
+            kir
+        son
+        girdi[i0] = (i0 * 100000000) + 12345
+        i0 = i0 + 1
+    son
+    rc = kuant.grup_kodla(girdi, 32, adres(bt), 0, 0, 1, 0, adres(ge), adres(kt_k), adres(kt_a), adres(kt_y))
+    eger rc != kuant.Kuant_Hata.TAMAM veya ge.bayrak != kuant.Kuant_Bayrak.HAM veya ge.bit_gen != 32
+        dondur 74
+    son
+    rc = kuant.grup_coz(adres(ge), bos, pkod, kt_k.yazilan, bos, 0, bos, 0, cikti2, 32)
+    eger rc != kuant.Kuant_Hata.TAMAM
+        dondur 75
+    son
+    i0 = 0
+    dongu
+        eger u(i0) >= 32
+            kir
+        son
+        eger cikti2[i0] != girdi[i0]
+            dondur 76
+        son
+        i0 = i0 + 1
+    son
+
+    kuant.kod_tampon_kur(adres(kt_k), pkod, 3072)
+    kuant.kod_tampon_kur(adres(kt_a), partik, 3072)
+    kuant.kod_tampon_kur(adres(kt_y), paykiri, 2048)
+    girdi[0] = 0 - 100
+    rc = kuant.grup_kodla(girdi, 32, adres(bt), 0, 1, 1, 32, adres(ge), adres(kt_k), adres(kt_a), adres(kt_y))
+    eger rc != kuant.Kuant_Hata.TAMAM veya ge.bayrak == kuant.Kuant_Bayrak.HAM
+        dondur 77
+    son
+    rc = kuant.grup_coz(adres(ge), adres(bt), pkod, kt_k.yazilan, partik, kt_a.yazilan, paykiri, kt_y.yazilan, cikti2, 32)
+    eger rc != kuant.Kuant_Hata.TAMAM veya cikti2[0] != 0 - 100
+        dondur 78
+    son
+
+    -- 14) Kayipli kip (artik_mi=0, artik/aykiri tampon bos): en yakin giris secimi
+    kuant.kod_tampon_kur(adres(kt_k), pkod, 3072)
+    girdi[0] = 100
+    girdi[1] = 104
+    girdi[2] = 109
+    girdi[3] = 121
+    rc = kuant.grup_kodla(girdi, 4, adres(bt), 0, 1, 0, 0, adres(ge), adres(kt_k), bos, bos)
+    eger rc != kuant.Kuant_Hata.TAMAM veya ge.bayrak != 0
+        dondur 79
+    son
+    rc = kuant.grup_coz(adres(ge), adres(bt), pkod, kt_k.yazilan, bos, 0, bos, 0, cikti2, 4)
+    eger rc != kuant.Kuant_Hata.TAMAM veya cikti2[0] != 100 veya cikti2[1] != 100 veya cikti2[2] != 110 veya cikti2[3] != 120
+        dondur 80
+    son
+
+    -- 15) veri_paketle: 256 erken cikis + 300 eleman (128+128+44) uyarlamali bol/birlestir
+    kuant.kod_tampon_kur(adres(kt_k), pkod, 3072)
+    kuant.kod_tampon_kur(adres(kt_a), partik, 3072)
+    kuant.kod_tampon_kur(adres(kt_y), paykiri, 2048)
+    i0 = 0
+    dongu
+        eger u(i0) >= 256
+            kir
+        son
+        girdi[i0] = 1000 + ((i0 @ 15) * 10) + ((i0 @ 3) - 1)
+        i0 = i0 + 1
+    son
+    gsay: b64 = 0
+    rc = kuant.veri_paketle(girdi, 256, adres(bt), 0, 1, 1, 0, gruplar, 32, adres(gsay), adres(kt_k), adres(kt_a), adres(kt_y))
+    eger rc != kuant.Kuant_Hata.TAMAM veya gsay != 1
+        dondur 81
+    son
+    gp: *kuant.GrupTanim = t_grup_dilim(gruplar, 0)
+    eger gp.grup_uzunluk != 256 veya gp.artik_bayt != 1
+        dondur 82
+    son
+    rc = kuant.grup_coz(gp, adres(bt), pkod, kt_k.yazilan, partik, kt_a.yazilan, paykiri, kt_y.yazilan, cikti2, 256)
+    eger rc != kuant.Kuant_Hata.TAMAM
+        dondur 83
+    son
+    i0 = 0
+    dongu
+        eger u(i0) >= 256
+            kir
+        son
+        eger cikti2[i0] != girdi[i0]
+            dondur 84
+        son
+        i0 = i0 + 1
+    son
+
+    kuant.kod_tampon_kur(adres(kt_k), pkod, 3072)
+    kuant.kod_tampon_kur(adres(kt_a), partik, 3072)
+    kuant.kod_tampon_kur(adres(kt_y), paykiri, 2048)
+    i0 = 0
+    dongu
+        eger u(i0) >= 300
+            kir
+        son
+        baz: b64 = 1000
+        eger u(i0) >= 128
+            baz = 50000
+        son
+        girdi[i0] = baz + ((i0 @ 15) * 10) + ((i0 @ 3) - 1)
+        i0 = i0 + 1
+    son
+    rc = kuant.veri_paketle(girdi, 300, adres(bt), 0, 1, 1, 0, gruplar, 32, adres(gsay), adres(kt_k), adres(kt_a), adres(kt_y))
+    eger rc != kuant.Kuant_Hata.TAMAM veya gsay != 3
+        dondur 85
+    son
+    goff: b64 = 0
+    gi: b64 = 0
+    dongu
+        eger u(gi) >= u(gsay)
+            kir
+        son
+        gp = t_grup_dilim(gruplar, gi)
+        rc = kuant.grup_coz(gp, adres(bt), pkod, kt_k.yazilan, partik, kt_a.yazilan, paykiri, kt_y.yazilan, t_veri_dilim(cikti2, goff), b64(gp.grup_uzunluk))
+        eger rc != kuant.Kuant_Hata.TAMAM
+            dondur 86
+        son
+        goff = goff + b64(gp.grup_uzunluk)
+        gi = gi + 1
+    son
+    eger goff != 300
+        dondur 87
+    son
+    i0 = 0
+    dongu
+        eger u(i0) >= 300
+            kir
+        son
+        eger cikti2[i0] != girdi[i0]
+            dondur 88
+        son
+        i0 = i0 + 1
+    son
+
+    -- 16) Bos grup ve sinir/arguman red testleri
+    kuant.kod_tampon_kur(adres(kt_k), pkod, 3072)
+    rc = kuant.veri_paketle(bos, 0, adres(bt), 0, 1, 1, 0, bos, 0, adres(gsay), adres(kt_k), bos, bos)
+    eger rc != kuant.Kuant_Hata.TAMAM veya gsay != 0
+        dondur 89
+    son
+    rc = kuant.grup_kodla(bos, 0, adres(bt), 3, 1, 1, 0, adres(ge), adres(kt_k), bos, bos)
+    eger rc != kuant.Kuant_Hata.TAMAM veya ge.grup_uzunluk != 0 veya ge.tablo_id != 3
+        dondur 90
+    son
+    -- Yetersiz kod tamponu
+    kuant.kod_tampon_kur(adres(kt_k), pkod, 1)
+    kuant.kod_tampon_kur(adres(kt_a), partik, 3072)
+    kuant.kod_tampon_kur(adres(kt_y), paykiri, 2048)
+    eger kuant.grup_kodla(girdi, 4, adres(bt), 0, 1, 1, 0, adres(ge), adres(kt_k), adres(kt_a), adres(kt_y)) != kuant.Kuant_Hata.HATALI_SINIR
+        dondur 91
+    son
+    -- Yetersiz gruplar kapasitesi
+    kuant.kod_tampon_kur(adres(kt_k), pkod, 3072)
+    eger kuant.veri_paketle(girdi, 300, adres(bt), 0, 1, 1, 0, gruplar, 2, adres(gsay), adres(kt_k), adres(kt_a), adres(kt_y)) != kuant.Kuant_Hata.HATALI_SINIR
+        dondur 92
+    son
+    -- Gecersiz ham_bit
+    eger kuant.grup_kodla(girdi, 4, adres(bt), 0, 1, 1, 5, adres(ge), adres(kt_k), adres(kt_a), adres(kt_y)) != kuant.Kuant_Hata.HATALI_GENISLIK
+        dondur 93
+    son
+    -- Yetersiz tablo
+    bt.eleman_say = 15
+    eger kuant.grup_kodla(girdi, 4, adres(bt), 0, 1, 1, 0, adres(ge), adres(kt_k), adres(kt_a), adres(kt_y)) != kuant.Kuant_Hata.HATALI_TABLO
+        dondur 94
+    son
     dondur 0
 son
 
@@ -295,6 +647,17 @@ fonk b32 ana()
     son
 
     sayfa_birak(bel)
+
+    bel2: *b8 = bellek_al(16384)
+    eger i(b64(bel2)) < 0
+        dondur 59
+    son
+    krc: b32 = kodla_coz_test(bel2)
+    bellek_birak(bel2, 16384)
+    eger krc != 0
+        dondur krc
+    son
+
     m = "Kuant v1 OK!\n"
     io.yaz(1, m, m.uzunluk)
     dondur 0

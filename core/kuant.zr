@@ -391,3 +391,720 @@ umumi fonk b32 grup_coz(g: *GrupTanim, tablo: *BTablo, kod_buf: *b8, kod_buf_uz:
     son
     dondur Kuant_Hata.TAMAM
 son
+
+-- ============================================================================
+-- Kuant v1 paketleyici (sifir bagimlilik, heap'siz, ayri tampon API)
+-- ============================================================================
+
+umumi yapi KodTampon
+    veri_ptr: *b8
+    kapasite: b64
+    yazilan: b64
+son
+
+yapi KodSecim
+    taban: b64
+    maliyet: b64
+    aykiri_say: b32
+    ham_mi: b32
+    artik_bayt: b8
+    ham_bit: b8
+son
+
+umumi fonk b32 kod_tampon_kur(kt: *KodTampon, veri_ptr: *b8, kapasite: b64)
+    eger kt == bos
+        dondur Kuant_Hata.HATALI_ARG
+    son
+    eger u(kapasite) > 0 ve veri_ptr == bos
+        dondur Kuant_Hata.HATALI_ARG
+    son
+    kt.veri_ptr = veri_ptr
+    kt.kapasite = kapasite
+    kt.yazilan = 0
+    dondur Kuant_Hata.TAMAM
+son
+
+fonk b32 kucuk_mu(a: b64, b: b64, is_mi: b32)
+    eger is_mi != 0
+        eger i(a) < i(b)
+            dondur 1
+        son
+        dondur 0
+    son
+    eger u(a) < u(b)
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 tablo_gecerli_mu(tablo: *BTablo)
+    eger tablo == bos veya tablo.veri_ptr == bos
+        dondur 0
+    son
+    eger u(b64(tablo.eleman_say)) < 16
+        dondur 0
+    son
+    eger tablo.tur != BTablo_Tur.B8_U ve tablo.tur != BTablo_Tur.B16_U ve tablo.tur != BTablo_Tur.B32_U ve tablo.tur != BTablo_Tur.B64_U
+        dondur 0
+    son
+    dondur 1
+son
+
+fonk b32 artik_sigar_mu(diff_u: b64, neg: b32, gen: b8)
+    eger gen == 1
+        eger neg != 0
+            eger u(diff_u) <= 128
+                dondur 1
+            son
+            dondur 0
+        son
+        eger u(diff_u) <= 127
+            dondur 1
+        son
+        dondur 0
+    son
+    eger gen == 2
+        eger neg != 0
+            eger u(diff_u) <= 32768
+                dondur 1
+            son
+            dondur 0
+        son
+        eger u(diff_u) <= 32767
+            dondur 1
+        son
+        dondur 0
+    son
+    eger gen == 4
+        eger neg != 0
+            eger u(diff_u) <= 2147483648
+                dondur 1
+            son
+            dondur 0
+        son
+        eger u(diff_u) <= 2147483647
+            dondur 1
+        son
+        dondur 0
+    son
+    dondur 0
+son
+
+-- Mevcut ham_deger_oku isaretsiz sifir-genisletme yaptigindan kayipsiz HAM
+-- yalnizca tum elemanlar secilen genislige isaretsiz sigarsa kullanilir.
+fonk b8 ham_uygun_genislik(veri: *b64, uz: b64, ham_bit: b8)
+    maks_u: b64 = 0
+    j: b64 = 0
+    v: b64 = 0
+    dongu
+        eger u(j) >= u(uz)
+            kir
+        son
+        v = veri[j]
+        eger u(v) > u(maks_u)
+            maks_u = v
+        son
+        j = j + 1
+    son
+
+    eger ham_bit == 8
+        eger u(maks_u) <= 255
+            dondur 8
+        son
+        dondur 0
+    son
+    eger ham_bit == 16
+        eger u(maks_u) <= 65535
+            dondur 16
+        son
+        dondur 0
+    son
+    eger ham_bit == 32
+        eger u(maks_u) <= 4294967295
+            dondur 32
+        son
+        dondur 0
+    son
+    eger ham_bit == 64
+        dondur 64
+    son
+    -- ham_bit == 0: otomatik en kucuk kayipsiz genislik
+    eger u(maks_u) <= 255
+        dondur 8
+    son
+    eger u(maks_u) <= 65535
+        dondur 16
+    son
+    eger u(maks_u) <= 4294967295
+        dondur 32
+    son
+    dondur 64
+son
+
+fonk b64 en_yakin_kod(deger: b64, taban: b64, tablo_ptr: *b8, tablo_tur: b8, out_fark: *b64, out_neg: *b32)
+    hedef: b64 = deger - taban
+    en_kod: b64 = 0
+    t0: b64 = tablo_deger_oku(tablo_ptr, tablo_tur, 0)
+    en_fark: b64 = 0
+    en_neg: b32 = 0
+    eger u(hedef) >= u(t0)
+        en_fark = hedef - t0
+        en_neg = 0
+    yoksa
+        en_fark = t0 - hedef
+        en_neg = 1
+    son
+
+    c: b64 = 1
+    tc: b64 = 0
+    fc: b64 = 0
+    nc: b32 = 0
+    dongu
+        eger u(c) >= 16
+            kir
+        son
+        tc = tablo_deger_oku(tablo_ptr, tablo_tur, c)
+        eger u(hedef) >= u(tc)
+            fc = hedef - tc
+            nc = 0
+        yoksa
+            fc = tc - hedef
+            nc = 1
+        son
+        eger u(fc) < u(en_fark)
+            en_kod = c
+            en_fark = fc
+            en_neg = nc
+        son
+        c = c + 1
+    son
+    out_fark.b64 = en_fark
+    out_neg.b32 = en_neg
+    dondur en_kod
+son
+
+fonk b32 aday_olc(veri: *b64, uz: b64, tablo: *BTablo, taban: b64, is_mi: b32, zorla_dusuk: b32, out_sec: *KodSecim)
+    k1: b64 = 0
+    k2: b64 = 0
+    k4: b64 = 0
+    j: b64 = 0
+    val: b64 = 0
+    fark: b64 = 0
+    neg: b32 = 0
+    dongu
+        eger u(j) >= u(uz)
+            kir
+        son
+        val = veri[j]
+        eger zorla_dusuk != 0 ve kucuk_mu(val, taban, is_mi) == 1
+            k1 = k1 + 1
+            k2 = k2 + 1
+            k4 = k4 + 1
+        yoksa
+            en_yakin_kod(val, taban, tablo.veri_ptr, tablo.tur, adres(fark), adres(neg))
+            eger artik_sigar_mu(fark, neg, 1) == 0
+                k1 = k1 + 1
+            son
+            eger artik_sigar_mu(fark, neg, 2) == 0
+                k2 = k2 + 1
+            son
+            eger artik_sigar_mu(fark, neg, 4) == 0
+                k4 = k4 + 1
+            son
+        son
+        j = j + 1
+    son
+
+    kod_bayt: b64 = (u(uz) + 1) \\ 1
+    baslik_kod: b64 = 32 + kod_bayt
+    c1: b64 = baslik_kod + uz + (k1 * 12)
+    c2: b64 = baslik_kod + (u(uz) // 1) + (k2 * 12)
+    c4: b64 = baslik_kod + (u(uz) // 2) + (k4 * 12)
+
+    en_bayt: b8 = 1
+    en_k: b64 = k1
+    en_c: b64 = c1
+    eger u(c2) < u(en_c)
+        en_bayt = 2
+        en_k = k2
+        en_c = c2
+    son
+    eger u(c4) < u(en_c)
+        en_bayt = 4
+        en_k = k4
+        en_c = c4
+    son
+
+    out_sec.taban = taban
+    out_sec.maliyet = en_c
+    out_sec.aykiri_say = b32(en_k)
+    out_sec.ham_mi = 0
+    out_sec.artik_bayt = en_bayt
+    out_sec.ham_bit = 0
+    dondur 0
+son
+
+fonk b32 secim_bul(veri: *b64, uz: b64, tablo: *BTablo, is_mi: b32, artik_mi: b32, ham_bit: b8, out_sec: *KodSecim)
+    min0: b64 = veri[0]
+    j: b64 = 1
+    dongu
+        eger u(j) >= u(uz)
+            kir
+        son
+        eger kucuk_mu(veri[j], min0, is_mi) == 1
+            min0 = veri[j]
+        son
+        j = j + 1
+    son
+
+    kod_bayt: b64 = (u(uz) + 1) \\ 1
+    eger artik_mi == 0
+        out_sec.taban = min0
+        out_sec.maliyet = 32 + kod_bayt
+        out_sec.aykiri_say = 0
+        out_sec.ham_mi = 0
+        out_sec.artik_bayt = 0
+        out_sec.ham_bit = 0
+        dondur 0
+    son
+
+    -- Adim 1: mutlak minimumla olcum
+    aday_olc(veri, uz, tablo, min0, is_mi, 0, out_sec)
+
+    -- Adim 2: dusuk aykirilarin tabani bozmasini onlemek icin inlier minimum arama
+    alt_sinir: b64 = 32 + kod_bayt + uz
+    prev_min: b64 = min0
+    adim: b64 = 0
+    cand: KodSecim
+    dongu
+        eger u(out_sec.maliyet) <= u(alt_sinir) veya u(adim) >= 64
+            kir
+        son
+        bulundu: b32 = 0
+        sonraki_min: b64 = 0
+        j = 0
+        dongu
+            eger u(j) >= u(uz)
+                kir
+            son
+            eger kucuk_mu(prev_min, veri[j], is_mi) == 1
+                eger bulundu == 0 veya kucuk_mu(veri[j], sonraki_min, is_mi) == 1
+                    sonraki_min = veri[j]
+                    bulundu = 1
+                son
+            son
+            j = j + 1
+        son
+        eger bulundu == 0
+            kir
+        son
+
+        low_k: b64 = 0
+        j = 0
+        dongu
+            eger u(j) >= u(uz)
+                kir
+            son
+            eger kucuk_mu(veri[j], sonraki_min, is_mi) == 1
+                low_k = low_k + 1
+            son
+            j = j + 1
+        son
+        eger u(low_k * 12) >= u(out_sec.maliyet - alt_sinir)
+            kir
+        son
+
+        aday_olc(veri, uz, tablo, sonraki_min, is_mi, 1, adres(cand))
+        eger u(cand.maliyet) < u(out_sec.maliyet)
+            out_sec.taban = cand.taban
+            out_sec.maliyet = cand.maliyet
+            out_sec.aykiri_say = cand.aykiri_say
+            out_sec.ham_mi = 0
+            out_sec.artik_bayt = cand.artik_bayt
+            out_sec.ham_bit = 0
+        son
+        prev_min = sonraki_min
+        adim = adim + 1
+    son
+
+    -- Kayipsiz HAM geri donusu (esitlikte daha hizli oldugu icin HAM tercih edilir)
+    hb: b8 = ham_uygun_genislik(veri, uz, ham_bit)
+    eger hb != 0
+        ham_c: b64 = 32 + (uz * (u(b64(hb)) \\ 3))
+        eger u(ham_c) <= u(out_sec.maliyet)
+            out_sec.taban = 0
+            out_sec.maliyet = ham_c
+            out_sec.aykiri_say = 0
+            out_sec.ham_mi = 1
+            out_sec.artik_bayt = 0
+            out_sec.ham_bit = hb
+        son
+    son
+    dondur 0
+son
+
+fonk *b64 veri_dilim(veri: *b64, bas: b64)
+    dondur *b64(b64(be(*b8(b64(veri)), bas // 3)))
+son
+
+fonk *GrupTanim grup_dilim(gruplar: *GrupTanim, indeks: b64)
+    dondur *GrupTanim(b64(be(*b8(b64(gruplar)), indeks * boyut(GrupTanim))))
+son
+
+umumi fonk b32 grup_kodla(veri: *b64, uz: b64, tablo: *BTablo, tablo_id: b8, is_mi: b32, artik_mi: b32, ham_bit: b8, g_out: *GrupTanim, kod_t: *KodTampon, artik_t: *KodTampon, aykiri_t: *KodTampon)
+    eger g_out == bos veya kod_t == bos
+        dondur Kuant_Hata.HATALI_ARG
+    son
+    eger u(uz) > 4294967295
+        dondur Kuant_Hata.HATALI_SINIR
+    son
+    eger u(uz) > 0 ve veri == bos
+        dondur Kuant_Hata.HATALI_ARG
+    son
+    eger tablo_gecerli_mu(tablo) == 0
+        dondur Kuant_Hata.HATALI_TABLO
+    son
+    eger ham_bit != 0 ve ham_bit != 8 ve ham_bit != 16 ve ham_bit != 32 ve ham_bit != 64
+        dondur Kuant_Hata.HATALI_GENISLIK
+    son
+
+    eger u(uz) == 0
+        g_out.taban = 0
+        g_out.grup_uzunluk = 0
+        g_out.aykiri_say = 0
+        g_out.kod_ofset = 0
+        g_out.artik_ofset = 0
+        g_out.aykiri_ofset = 0
+        g_out.bayrak = 0
+        g_out.bit_gen = 4
+        g_out.artik_bayt = 0
+        g_out.tablo_id = tablo_id
+        dondur Kuant_Hata.TAMAM
+    son
+
+    secim: KodSecim
+    secim_bul(veri, uz, tablo, is_mi, artik_mi, ham_bit, adres(secim))
+
+    eger kod_t.veri_ptr == bos
+        dondur Kuant_Hata.HATALI_ARG
+    son
+    eger u(kod_t.yazilan) > 4294967295
+        dondur Kuant_Hata.HATALI_SINIR
+    son
+    eger u(kod_t.yazilan) > u(kod_t.kapasite)
+        dondur Kuant_Hata.HATALI_SINIR
+    son
+
+    j: b64 = 0
+    val: b64 = 0
+    kp: *b8 = be(kod_t.veri_ptr, kod_t.yazilan)
+
+    eger secim.ham_mi == 1
+        elem_bayt: b64 = u(b64(secim.ham_bit)) \\ 3
+        ham_ek: b64 = uz * elem_bayt
+        eger u(ham_ek) > u(kod_t.kapasite - kod_t.yazilan)
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        hp: *b8 = bos
+        dongu
+            eger u(j) >= u(uz)
+                kir
+            son
+            val = veri[j]
+            hp = be(kp, j * elem_bayt)
+            eger secim.ham_bit == 8
+                hp.b8 = b8(val)
+            son
+            eger secim.ham_bit == 16
+                hp.b16 = b16(val)
+            son
+            eger secim.ham_bit == 32
+                hp.b32 = b32(val)
+            son
+            eger secim.ham_bit == 64
+                hp.b64 = val
+            son
+            j = j + 1
+        son
+
+        g_out.taban = 0
+        g_out.grup_uzunluk = b32(uz)
+        g_out.aykiri_say = 0
+        g_out.kod_ofset = b32(kod_t.yazilan)
+        g_out.artik_ofset = 0
+        g_out.aykiri_ofset = 0
+        g_out.bayrak = Kuant_Bayrak.HAM
+        g_out.bit_gen = secim.ham_bit
+        g_out.artik_bayt = 0
+        g_out.tablo_id = 0
+        kod_t.yazilan = kod_t.yazilan + ham_ek
+        dondur Kuant_Hata.TAMAM
+    son
+
+    kod_ek: b64 = (u(uz) + 1) \\ 1
+    eger u(kod_ek) > u(kod_t.kapasite - kod_t.yazilan)
+        dondur Kuant_Hata.HATALI_SINIR
+    son
+
+    artik_ek: b64 = 0
+    artik_off: b64 = 0
+    ap: *b8 = bos
+    eger artik_mi != 0
+        eger artik_t == bos veya artik_t.veri_ptr == bos
+            dondur Kuant_Hata.HATALI_ARG
+        son
+        eger u(artik_t.yazilan) > 4294967295
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        eger u(artik_t.yazilan) > u(artik_t.kapasite)
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        artik_ek = uz * b64(secim.artik_bayt)
+        eger u(artik_ek) > u(artik_t.kapasite - artik_t.yazilan)
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        artik_off = artik_t.yazilan
+        ap = be(artik_t.veri_ptr, artik_off)
+    son
+
+    aykiri_bek: b64 = b64(secim.aykiri_say)
+    aykiri_ek: b64 = aykiri_bek * 12
+    aykiri_off: b64 = 0
+    ayp: *b8 = bos
+    eger u(aykiri_bek) > 0
+        eger aykiri_t == bos veya aykiri_t.veri_ptr == bos
+            dondur Kuant_Hata.HATALI_ARG
+        son
+        eger u(aykiri_t.yazilan) > 4294967295
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        eger u(aykiri_t.yazilan) > u(aykiri_t.kapasite)
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        eger u(aykiri_ek) > u(aykiri_t.kapasite - aykiri_t.yazilan)
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        aykiri_off = aykiri_t.yazilan
+        ayp = be(aykiri_t.veri_ptr, aykiri_off)
+    son
+
+    ay_sira: b64 = 0
+    kb_p: *b8 = bos
+    ab_p: *b8 = bos
+    aip: *b8 = bos
+    avp: *b8 = bos
+    fark: b64 = 0
+    neg: b32 = 0
+    kod_i: b64 = 0
+    res_v: b64 = 0
+    aykiri_mi: b32 = 0
+
+    dongu
+        eger u(j) >= u(uz)
+            kir
+        son
+        val = veri[j]
+        aykiri_mi = 0
+        kod_i = 0
+        res_v = 0
+
+        eger artik_mi != 0 ve kucuk_mu(val, secim.taban, is_mi) == 1
+            aykiri_mi = 1
+        yoksa
+            kod_i = en_yakin_kod(val, secim.taban, tablo.veri_ptr, tablo.tur, adres(fark), adres(neg))
+            eger artik_mi != 0
+                eger artik_sigar_mu(fark, neg, secim.artik_bayt) == 0
+                    aykiri_mi = 1
+                yoksa
+                    eger neg != 0
+                        res_v = 0 - fark
+                    yoksa
+                        res_v = fark
+                    son
+                son
+            son
+        son
+
+        kb_p = be(kp, u(j) \\ 1)
+        eger aykiri_mi == 1
+            -- Kullanilmayan kod ve artik yuvasini temiz sifir tut
+            eger (u(j) @ 1) == 0
+                kb_p.b8 = 0
+            son
+            res_v = 0
+            aip = be(ayp, ay_sira * 12)
+            aip.b32 = b32(j)
+            avp = be(ayp, (ay_sira * 12) + 4)
+            avp.b64 = val
+            ay_sira = ay_sira + 1
+        yoksa
+            eger (u(j) @ 1) == 0
+                kb_p.b8 = b8(kod_i)
+            yoksa
+                kb_p.b8 = b8(b64(kb_p.b8) \ (kod_i // 4))
+            son
+        son
+
+        eger artik_mi != 0
+            ab_p = be(ap, j * b64(secim.artik_bayt))
+            eger secim.artik_bayt == 1
+                ab_p.b8 = b8(res_v)
+            son
+            eger secim.artik_bayt == 2
+                ab_p.b16 = b16(res_v)
+            son
+            eger secim.artik_bayt == 4
+                ab_p.b32 = b32(res_v)
+            son
+        son
+
+        j = j + 1
+    son
+
+    bayrak: b64 = 0
+    eger artik_mi != 0
+        bayrak = bayrak \ b64(Kuant_Bayrak.ARTIK)
+    son
+    eger u(ay_sira) > 0
+        bayrak = bayrak \ b64(Kuant_Bayrak.AYKIRI)
+    son
+
+    g_out.taban = secim.taban
+    g_out.grup_uzunluk = b32(uz)
+    g_out.aykiri_say = b32(ay_sira)
+    g_out.kod_ofset = b32(kod_t.yazilan)
+    g_out.artik_ofset = b32(artik_off)
+    g_out.aykiri_ofset = b32(aykiri_off)
+    g_out.bayrak = b8(bayrak)
+    g_out.bit_gen = 4
+    g_out.artik_bayt = secim.artik_bayt
+    g_out.tablo_id = tablo_id
+
+    kod_t.yazilan = kod_t.yazilan + kod_ek
+    eger artik_mi != 0
+        artik_t.yazilan = artik_t.yazilan + artik_ek
+    son
+    eger u(ay_sira) > 0
+        aykiri_t.yazilan = aykiri_t.yazilan + (ay_sira * 12)
+    son
+    dondur Kuant_Hata.TAMAM
+son
+
+-- 256 -> 32 uyarlamali bol/birlestir (acgozlu, heap'siz)
+-- artik_mi=1 iken 256'lik pencerede artik_bayt==1 ve aykiri_say<=18 ise
+-- (224B baslik esigi) bolmeden dogrudan tek grup olarak yazar.
+umumi fonk b32 veri_paketle(veri: *b64, uz: b64, tablo: *BTablo, tablo_id: b8, is_mi: b32, artik_mi: b32, ham_bit: b8, gruplar: *GrupTanim, gruplar_kap: b64, grup_say_out: *b64, kod_t: *KodTampon, artik_t: *KodTampon, aykiri_t: *KodTampon)
+    eger grup_say_out == bos veya kod_t == bos
+        dondur Kuant_Hata.HATALI_ARG
+    son
+    grup_say_out.b64 = 0
+    eger u(uz) > 4294967295
+        dondur Kuant_Hata.HATALI_SINIR
+    son
+    eger tablo_gecerli_mu(tablo) == 0
+        dondur Kuant_Hata.HATALI_TABLO
+    son
+    eger ham_bit != 0 ve ham_bit != 8 ve ham_bit != 16 ve ham_bit != 32 ve ham_bit != 64
+        dondur Kuant_Hata.HATALI_GENISLIK
+    son
+    eger u(uz) == 0
+        dondur Kuant_Hata.TAMAM
+    son
+    eger veri == bos veya gruplar == bos
+        dondur Kuant_Hata.HATALI_ARG
+    son
+
+    gs: b64 = 0
+    off: b64 = 0
+    rc: b32 = 0
+    sec_p: KodSecim
+    sec_kosu: KodSecim
+    sec_alt: KodSecim
+    sec_birl: KodSecim
+
+    dongu
+        eger u(off) >= u(uz)
+            kir
+        son
+        pencere: b64 = 256
+        eger u(uz - off) < 256
+            pencere = uz - off
+        son
+        pencere_son: b64 = off + pencere
+
+        eger artik_mi == 0 veya u(pencere) <= 32
+            eger u(gs) >= u(gruplar_kap)
+                dondur Kuant_Hata.HATALI_SINIR
+            son
+            rc = grup_kodla(veri_dilim(veri, off), pencere, tablo, tablo_id, is_mi, artik_mi, ham_bit, grup_dilim(gruplar, gs), kod_t, artik_t, aykiri_t)
+            eger rc != Kuant_Hata.TAMAM
+                dondur rc
+            son
+            gs = gs + 1
+            off = pencere_son
+            devam
+        son
+
+        secim_bul(veri_dilim(veri, off), pencere, tablo, is_mi, artik_mi, ham_bit, adres(sec_p))
+        eger sec_p.ham_mi == 0 ve sec_p.artik_bayt == 1 ve u(b64(sec_p.aykiri_say)) <= 18
+            eger u(gs) >= u(gruplar_kap)
+                dondur Kuant_Hata.HATALI_SINIR
+            son
+            rc = grup_kodla(veri_dilim(veri, off), pencere, tablo, tablo_id, is_mi, artik_mi, ham_bit, grup_dilim(gruplar, gs), kod_t, artik_t, aykiri_t)
+            eger rc != Kuant_Hata.TAMAM
+                dondur rc
+            son
+            gs = gs + 1
+            off = pencere_son
+            devam
+        son
+
+        kosu_bas: b64 = off
+        kosu_son: b64 = off + 32
+        secim_bul(veri_dilim(veri, kosu_bas), 32, tablo, is_mi, artik_mi, ham_bit, adres(sec_kosu))
+        kosu_mal: b64 = sec_kosu.maliyet
+        alt_bas: b64 = kosu_son
+
+        dongu
+            eger u(alt_bas) >= u(pencere_son)
+                kir
+            son
+            alt_son: b64 = alt_bas + 32
+            eger u(alt_son) > u(pencere_son)
+                alt_son = pencere_son
+            son
+            secim_bul(veri_dilim(veri, alt_bas), alt_son - alt_bas, tablo, is_mi, artik_mi, ham_bit, adres(sec_alt))
+            secim_bul(veri_dilim(veri, kosu_bas), alt_son - kosu_bas, tablo, is_mi, artik_mi, ham_bit, adres(sec_birl))
+            eger u(sec_birl.maliyet) <= u(kosu_mal + sec_alt.maliyet)
+                kosu_son = alt_son
+                kosu_mal = sec_birl.maliyet
+            yoksa
+                eger u(gs) >= u(gruplar_kap)
+                    dondur Kuant_Hata.HATALI_SINIR
+                son
+                rc = grup_kodla(veri_dilim(veri, kosu_bas), kosu_son - kosu_bas, tablo, tablo_id, is_mi, artik_mi, ham_bit, grup_dilim(gruplar, gs), kod_t, artik_t, aykiri_t)
+                eger rc != Kuant_Hata.TAMAM
+                    dondur rc
+                son
+                gs = gs + 1
+                kosu_bas = alt_bas
+                kosu_son = alt_son
+                kosu_mal = sec_alt.maliyet
+            son
+            alt_bas = alt_son
+        son
+
+        eger u(gs) >= u(gruplar_kap)
+            dondur Kuant_Hata.HATALI_SINIR
+        son
+        rc = grup_kodla(veri_dilim(veri, kosu_bas), kosu_son - kosu_bas, tablo, tablo_id, is_mi, artik_mi, ham_bit, grup_dilim(gruplar, gs), kod_t, artik_t, aykiri_t)
+        eger rc != Kuant_Hata.TAMAM
+            dondur rc
+        son
+        gs = gs + 1
+        off = pencere_son
+    son
+
+    grup_say_out.b64 = gs
+    dondur Kuant_Hata.TAMAM
+son
