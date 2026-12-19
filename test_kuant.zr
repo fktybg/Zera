@@ -1,0 +1,301 @@
+ekle "core/io"
+ekle "core/kuant"
+
+fonk *b8 sayfa_al()
+    p: b64 = sistem(9, 0, 4096, 3, 34, 0 - 1, 0)
+    dondur *b8(p)
+son
+
+fonk b32 sayfa_birak(p: *b8)
+    sistem(11, b64(p), 4096, 0, 0, 0, 0)
+    dondur 0
+son
+
+fonk b32 ana()
+    -- 1) Kayit boyutlari (hizalama dogrulamasi)
+    eger boyut(kuant.BTablo) != 16
+        dondur 1
+    son
+    eger boyut(kuant.GrupTanim) != 32
+        dondur 2
+    son
+
+    bel: *b8 = sayfa_al()
+    eger i(b64(bel)) < 0
+        dondur 3
+    son
+
+    tbl8: *b8 = be(bel, 0)
+    tbl16: *b8 = be(bel, 64)
+    tbl32: *b8 = be(bel, 128)
+    tbl64: *b8 = be(bel, 256)
+    kod: *b8 = be(bel, 512)
+    artik: *b8 = be(bel, 768)
+    aykiri: *b8 = be(bel, 1024)
+    cikti: *b64 = *b64(b64(be(bel, 1280)))
+    q: *b8 = bos
+
+    -- 2) B8_U, B16_U, B32_U, B64_U tablo okuma testleri
+    q = be(tbl8, 1)
+    q.b8 = 250
+    eger kuant.tablo_deger_oku(tbl8, kuant.BTablo_Tur.B8_U, 1) != 250
+        dondur 4
+    son
+
+    q = be(tbl16, 0)
+    q.b16 = 10
+    q = be(tbl16, 2)
+    q.b16 = 300
+    q = be(tbl16, 4)
+    q.b16 = 60000
+    eger kuant.tablo_deger_oku(tbl16, kuant.BTablo_Tur.B16_U, 2) != 60000
+        dondur 5
+    son
+
+    q = be(tbl32, 3 * 4)
+    q.b32 = 3000000000
+    eger kuant.tablo_deger_oku(tbl32, kuant.BTablo_Tur.B32_U, 3) != 3000000000
+        dondur 6
+    son
+
+    q = be(tbl64, 4 * 8)
+    q.b64 = 5000000000
+    eger kuant.tablo_deger_oku(tbl64, kuant.BTablo_Tur.B64_U, 4) != 5000000000
+        dondur 7
+    son
+
+    -- 3) Kayipsiz INT4 + B16_U + tek sayili uzunluk (5) + negatif taban (-1000) + 1B artik + 2 aykiri
+    bt: kuant.BTablo
+    bt.veri_ptr = tbl16
+    bt.eleman_say = 16
+    bt.tur = kuant.BTablo_Tur.B16_U
+
+    -- Kodlar: [1, 0, 2, 0, 0] -> bayt0=1, bayt1=2, bayt2=0 (ust nibble 0)
+    q = be(kod, 0)
+    q.b8 = 1
+    q = be(kod, 1)
+    q.b8 = 2
+    q = be(kod, 2)
+    q.b8 = 0
+
+    -- 1B isaretli artik: [-128, 0, 127, -1, 0]
+    q = be(artik, 0)
+    q.b8 = 128
+    q = be(artik, 1)
+    q.b8 = 0
+    q = be(artik, 2)
+    q.b8 = 127
+    q = be(artik, 3)
+    q.b8 = 255
+    q = be(artik, 4)
+    q.b8 = 0
+
+    -- 12B aykiri ciftleri (indeks: b32, deger: b64)
+    q = be(aykiri, 0)
+    q.b32 = 1
+    q = be(aykiri, 4)
+    q.b64 = 999999
+
+    q = be(aykiri, 12)
+    q.b32 = 4
+    q = be(aykiri, 16)
+    q.b64 = 0 - 500000
+
+    g: kuant.GrupTanim
+    g.taban = 0 - 1000
+    g.grup_uzunluk = 5
+    g.aykiri_say = 2
+    g.kod_ofset = 0
+    g.artik_ofset = 0
+    g.aykiri_ofset = 0
+    g.bayrak = b8(b64(kuant.Kuant_Bayrak.ARTIK) \ b64(kuant.Kuant_Bayrak.AYKIRI))
+    g.bit_gen = 4
+    g.artik_bayt = 1
+    g.tablo_id = 0
+
+    rc: b32 = kuant.grup_coz(adres(g), adres(bt), kod, 3, artik, 5, aykiri, 24, cikti, 5)
+    eger rc != kuant.Kuant_Hata.TAMAM
+        dondur 10 + rc
+    son
+    -- i=0: -1000 + 300 - 128 = -828
+    eger cikti[0] != 0 - 828
+        dondur 20
+    son
+    -- i=1: aykiri 999999
+    eger cikti[1] != 999999
+        dondur 21
+    son
+    -- i=2: -1000 + 60000 + 127 = 59127
+    eger cikti[2] != 59127
+        dondur 22
+    son
+    -- i=3: -1000 + 10 - 1 = -991
+    eger cikti[3] != 0 - 991
+        dondur 23
+    son
+    -- i=4: aykiri -500000
+    eger cikti[4] != 0 - 500000
+        dondur 24
+    son
+
+    -- Akis sonunda BITTI donmeli
+    ac: kuant.AkisCozucu
+    rc = kuant.akis_kur(adres(ac), adres(g), adres(bt), kod, 3, artik, 5, aykiri, 24)
+    eger rc != kuant.Kuant_Hata.TAMAM
+        dondur 25
+    son
+    tmp: b64 = 0
+    k: b64 = 0
+    dongu
+        eger u(k) >= 5
+            kir
+        son
+        rc = kuant.sonraki_oku(adres(ac), adres(tmp))
+        eger rc != kuant.Kuant_Hata.TAMAM veya tmp != cikti[k]
+            dondur 26
+        son
+        k = k + 1
+    son
+    eger kuant.sonraki_oku(adres(ac), adres(tmp)) != kuant.Kuant_Hata.BITTI
+        dondur 27
+    son
+
+    -- 4) Kayipli kip (ARTIK ve AYKIRI kapali): i=0 -> -1000 + 300 = -700, i=2 -> 59000
+    g2: kuant.GrupTanim
+    g2.taban = 0 - 1000
+    g2.grup_uzunluk = 3
+    g2.aykiri_say = 0
+    g2.kod_ofset = 0
+    g2.artik_ofset = 0
+    g2.aykiri_ofset = 0
+    g2.bayrak = 0
+    g2.bit_gen = 4
+    g2.artik_bayt = 0
+    g2.tablo_id = 0
+    rc = kuant.grup_coz(adres(g2), adres(bt), kod, 2, bos, 0, bos, 0, cikti, 3)
+    eger rc != kuant.Kuant_Hata.TAMAM veya cikti[0] != 0 - 700 veya cikti[2] != 59000
+        dondur 30
+    son
+
+    -- 5) 2B isaretli artik sinirlari (-32768, 32767)
+    q = be(artik, 0)
+    q.b16 = 32768
+    q = be(artik, 2)
+    q.b16 = 32767
+    q = be(kod, 0)
+    q.b8 = 0
+    g3: kuant.GrupTanim
+    g3.taban = 0
+    g3.grup_uzunluk = 2
+    g3.aykiri_say = 0
+    g3.kod_ofset = 0
+    g3.artik_ofset = 0
+    g3.aykiri_ofset = 0
+    g3.bayrak = kuant.Kuant_Bayrak.ARTIK
+    g3.bit_gen = 4
+    g3.artik_bayt = 2
+    g3.tablo_id = 0
+    rc = kuant.grup_coz(adres(g3), adres(bt), kod, 1, artik, 4, bos, 0, cikti, 2)
+    eger rc != kuant.Kuant_Hata.TAMAM veya cikti[0] != 10 - 32768 veya cikti[1] != 10 + 32767
+        dondur 31
+    son
+
+    -- 6) 4B isaretli artik sinirlari (-2147483648, 2147483647)
+    q = be(artik, 0)
+    q.b32 = 2147483648
+    q = be(artik, 4)
+    q.b32 = 2147483647
+    g3.artik_bayt = 4
+    rc = kuant.grup_coz(adres(g3), adres(bt), kod, 1, artik, 8, bos, 0, cikti, 2)
+    eger rc != kuant.Kuant_Hata.TAMAM veya cikti[0] != 10 - 2147483648 veya cikti[1] != 10 + 2147483647
+        dondur 32
+    son
+
+    -- 7) BAYRAK_HAM geri donus kipi (32-bit ham)
+    q = be(kod, 0)
+    q.b32 = 123456789
+    q = be(kod, 4)
+    q.b32 = 3000000001
+    gh: kuant.GrupTanim
+    gh.taban = 999
+    gh.grup_uzunluk = 2
+    gh.aykiri_say = 0
+    gh.kod_ofset = 0
+    gh.artik_ofset = 0
+    gh.aykiri_ofset = 0
+    gh.bayrak = kuant.Kuant_Bayrak.HAM
+    gh.bit_gen = 32
+    gh.artik_bayt = 0
+    gh.tablo_id = 0
+    rc = kuant.grup_coz(adres(gh), bos, kod, 8, bos, 0, bos, 0, cikti, 2)
+    eger rc != kuant.Kuant_Hata.TAMAM veya cikti[0] != 123456789 veya cikti[1] != 3000000001
+        dondur 33
+    son
+
+    -- 8) Hata ve sinir red testleri
+    -- 7. testte kod tamponuna ham b32 yazildigi icin 2. bayti sifirla
+    q = be(kod, 2)
+    q.b8 = 0
+    -- HAM + ARTIK cakismasi
+    gh.bayrak = b8(b64(kuant.Kuant_Bayrak.HAM) \ b64(kuant.Kuant_Bayrak.ARTIK))
+    eger kuant.akis_kur(adres(ac), adres(gh), bos, kod, 8, bos, 0, bos, 0) != kuant.Kuant_Hata.HATALI_BAYRAK
+        dondur 40
+    son
+    -- HAM kipte gecersiz genislik (4)
+    gh.bayrak = kuant.Kuant_Bayrak.HAM
+    gh.bit_gen = 4
+    eger kuant.akis_kur(adres(ac), adres(gh), bos, kod, 8, bos, 0, bos, 0) != kuant.Kuant_Hata.HATALI_GENISLIK
+        dondur 41
+    son
+    -- AYKIRI kapali ama aykiri_say != 0
+    g.bayrak = kuant.Kuant_Bayrak.ARTIK
+    eger kuant.akis_kur(adres(ac), adres(g), adres(bt), kod, 3, artik, 5, aykiri, 24) != kuant.Kuant_Hata.HATALI_BAYRAK
+        dondur 42
+    son
+    -- AYKIRI acik ama aykiri_say == 0
+    g.bayrak = b8(b64(kuant.Kuant_Bayrak.ARTIK) \ b64(kuant.Kuant_Bayrak.AYKIRI))
+    g.aykiri_say = 0
+    eger kuant.akis_kur(adres(ac), adres(g), adres(bt), kod, 3, artik, 5, aykiri, 24) != kuant.Kuant_Hata.HATALI_BAYRAK
+        dondur 43
+    son
+    -- Gecersiz artik_bayt (3)
+    g.aykiri_say = 2
+    g.artik_bayt = 3
+    eger kuant.akis_kur(adres(ac), adres(g), adres(bt), kod, 3, artik, 5, aykiri, 24) != kuant.Kuant_Hata.HATALI_GENISLIK
+        dondur 44
+    son
+    -- Tablo eleman_say < 16
+    g.artik_bayt = 1
+    bt.eleman_say = 15
+    eger kuant.akis_kur(adres(ac), adres(g), adres(bt), kod, 3, artik, 5, aykiri, 24) != kuant.Kuant_Hata.HATALI_TABLO
+        dondur 45
+    son
+    bt.eleman_say = 16
+    -- Yetersiz kod tamponu
+    eger kuant.akis_kur(adres(ac), adres(g), adres(bt), kod, 2, artik, 5, aykiri, 24) != kuant.Kuant_Hata.HATALI_SINIR
+        dondur 46
+    son
+    -- Tek uzunlukta dolu ust nibble (0x10)
+    q = be(kod, 2)
+    q.b8 = 16
+    eger kuant.akis_kur(adres(ac), adres(g), adres(bt), kod, 3, artik, 5, aykiri, 24) != kuant.Kuant_Hata.HATALI_DOLGU
+        dondur 47
+    son
+    q.b8 = 0
+    -- Sirasiz aykiri indeks (1, 1 -> tekrar)
+    q = be(aykiri, 12)
+    q.b32 = 1
+    eger kuant.akis_kur(adres(ac), adres(g), adres(bt), kod, 3, artik, 5, aykiri, 24) != kuant.Kuant_Hata.HATALI_AYKIRI
+        dondur 48
+    son
+    -- Grup disi aykiri indeks (5 >= 5)
+    q.b32 = 5
+    eger kuant.akis_kur(adres(ac), adres(g), adres(bt), kod, 3, artik, 5, aykiri, 24) != kuant.Kuant_Hata.HATALI_AYKIRI
+        dondur 49
+    son
+
+    sayfa_birak(bel)
+    m = "Kuant v1 OK!\n"
+    io.yaz(1, m, m.uzunluk)
+    dondur 0
+son
