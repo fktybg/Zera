@@ -1391,31 +1391,26 @@ fonk *Dugum ust_duzey_coz(p: *Parser)
             bekle_op1(p, ']', m_rb, m_rb.uzunluk)
             d.ek = k_bas
         son
+        eger op1_mi(p.cur, ':') == 1
+            ilerlet(p)
+            d.sol = tip_coz(p)
+            eger p.hata != 0
+                dondur bos
+            son
+        son
         m_eq = "'=' bekleniyordu"
         bekle_op1(p, '=', m_eq, m_eq.uzunluk)
-        neg = 0
-        eger op1_mi(p.cur, '-') == 1
-            neg = 1
-            ilerlet(p)
+        eger p.hata != 0
+            dondur bos
         son
-        k_bos = "bos"
-        eger p.cur.tur == lexer.Token_Turu.SAYI veya p.cur.tur == lexer.Token_Turu.KARAKTER
-            eger neg == 1
-                d.deger = 0 - p.cur.deger
-            yoksa
-                d.deger = p.cur.deger
-            son
-            ilerlet(p)
-            dondur d
+        d.sag = ifade_coz(p)
+        eger p.hata != 0 veya d.sag == bos
+            dondur bos
         son
-        eger neg == 0 ve kw_mi(p.cur, k_bos, k_bos.uzunluk) == 1
-            d.deger = 0
-            ilerlet(p)
-            dondur d
+        eger d.sag.tur == Dugum_Turu.DUGUM_SAYI veya d.sag.tur == Dugum_Turu.DUGUM_KARAKTER
+            d.deger = d.sag.deger
         son
-        m_sv = "sabit degeri sayisal literal olmali"
-        hata_ver(p, m_sv, m_sv.uzunluk)
-        dondur bos
+        dondur d
     son
 
     k_kume = "kume"

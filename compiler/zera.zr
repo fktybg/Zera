@@ -557,6 +557,7 @@ fonk b32 ana()
     cikti_uz: b64 = 0
     kok_arg: *b8 = bos
     kok_arg_uz: b64 = 0
+    debug_mod: b8 = 1
 
     ai: b64 = 1
     dongu
@@ -587,6 +588,21 @@ fonk b32 ana()
                 ai = ai + 1
                 devam
             son
+            eger auz == 2 ve ap[0] == 45 ve ap[1] == 100
+                debug_mod = 1
+                ai = ai + 1
+                devam
+            son
+            eger auz == 2 ve ap[0] == 45 ve ap[1] == 107
+                debug_mod = 0
+                ai = ai + 1
+                devam
+            son
+            eger auz == 3 ve ap[0] == 45 ve ap[1] == 100 ve ap[2] == 103
+                debug_mod = 0
+                ai = ai + 1
+                devam
+            son
             eger ap[0] == 43
                 ai = ai + 1
                 devam
@@ -610,7 +626,7 @@ fonk b32 ana()
     son
 
     eger giris == bos
-        mk = "kullanim: zera-bin [+b] [-kok <dizin>] <kaynak.zr> [-o <cikti>]\n"
+        mk = "kullanim: zera-bin [-d|-k|-dg] [+b] [-kok <dizin>] <kaynak.zr> [-o <cikti>]\n"
         yaz_err(mk, mk.uzunluk)
         dondur 1
     son
@@ -621,6 +637,7 @@ fonk b32 ana()
 
     dr: Derleyici
     dr.cg = codegen.cg_olustur()
+    dr.cg.debug_mod = debug_mod
     cwd_uz: b64 = 0
     dr.cwd = cwd_al(adres(cwd_uz))
     dr.cwd_uz = cwd_uz

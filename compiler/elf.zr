@@ -20,19 +20,33 @@ umumi yapi Elf_Yerlesim
     text_vaddr: b64
     data_vaddr: b64
     entry_vaddr: b64
+    r_off: b64
+    ro_vaddr: b64
 son
 
-umumi fonk b32 yerlesim_hesapla(text_uz: b64, data_uz: b64, entry_off: b64, cikti: *Elf_Yerlesim)
+umumi fonk b32 yerlesim_hesapla_ro(text_uz: b64, ro_uz: b64, data_uz: b64, entry_off: b64, cikti: *Elf_Yerlesim)
     phnum: b64 = 1
+    eger u(ro_uz) > 0
+        phnum = phnum + 1
+    son
     eger u(data_uz) > 0
-        phnum = 2
+        phnum = phnum + 1
     son
     hdrsz = 64 + 56 * phnum
+    imlec: b64 = hdrsz + text_uz
+    r_off: b64 = 0
+    ro_vaddr: b64 = 0
+    eger u(ro_uz) > 0
+        ham_r = imlec + SAYFA - 1
+        r_off = ham_r - (ham_r @ 4095)
+        ro_vaddr = BASE_VADDR + r_off
+        imlec = r_off + ro_uz
+    son
     d_off: b64 = 0
     data_vaddr: b64 = 0
     eger u(data_uz) > 0
-        ham = hdrsz + text_uz + SAYFA - 1
-        d_off = ham - (ham @ 4095)
+        ham_d = imlec + SAYFA - 1
+        d_off = ham_d - (ham_d @ 4095)
         data_vaddr = BASE_VADDR + d_off
     son
     cikti.phnum = phnum
@@ -41,7 +55,13 @@ umumi fonk b32 yerlesim_hesapla(text_uz: b64, data_uz: b64, entry_off: b64, cikt
     cikti.text_vaddr = BASE_VADDR + hdrsz
     cikti.data_vaddr = data_vaddr
     cikti.entry_vaddr = BASE_VADDR + hdrsz + entry_off
+    cikti.r_off = r_off
+    cikti.ro_vaddr = ro_vaddr
     dondur 0
+son
+
+umumi fonk b32 yerlesim_hesapla(text_uz: b64, data_uz: b64, entry_off: b64, cikti: *Elf_Yerlesim)
+    dondur yerlesim_hesapla_ro(text_uz, 0, data_uz, entry_off, cikti)
 son
 
 umumi fonk b32 yama_rip32(text: *enc.Tampon, reloc_off: b64, text_vaddr: b64, hedef_vaddr: b64)
@@ -67,11 +87,19 @@ fonk b32 phdr_yaz(cikti: *enc.Tampon, tur: b32, bayrak: b32, off: b64, vaddr: b6
     dondur 0
 son
 
-umumi fonk *enc.Tampon elf_olustur(text: *enc.Tampon, data: *enc.Tampon, entry_off: b64)
+umumi fonk *enc.Tampon elf_olustur_ro(text: *enc.Tampon, rodata: *enc.Tampon, data: *enc.Tampon, entry_off: b64)
+    ro_uz: b64 = 0
+    eger rodata != bos
+        ro_uz = rodata.uzunluk
+    son
+    data_uz: b64 = 0
+    eger data != bos
+        data_uz = data.uzunluk
+    son
     yer: Elf_Yerlesim
-    yerlesim_hesapla(text.uzunluk, data.uzunluk, entry_off, adres(yer))
+    yerlesim_hesapla_ro(text.uzunluk, ro_uz, data_uz, entry_off, adres(yer))
 
-    toplam_tahmini = yer.hdrsz + text.uzunluk + data.uzunluk + SAYFA
+    toplam_tahmini = yer.hdrsz + text.uzunluk + ro_uz + data_uz + SAYFA * 2
     cikti = enc.tampon_olustur(toplam_tahmini)
 
     -- 1. ELF64 Ehdr (64 bayt)
@@ -103,22 +131,38 @@ umumi fonk *enc.Tampon elf_olustur(text: *enc.Tampon, data: *enc.Tampon, entry_o
     rx_boy = yer.hdrsz + text.uzunluk
     phdr_yaz(cikti, PT_LOAD, PF_R \ PF_X, 0, BASE_VADDR, rx_boy, rx_boy)
 
-    -- 3. PT_LOAD #2: RW (.data varsa sayfa hizali)
-    eger u(data.uzunluk) > 0
-        phdr_yaz(cikti, PT_LOAD, PF_R \ PF_W, yer.d_off, yer.data_vaddr, data.uzunluk, data.uzunluk)
+    -- 3. PT_LOAD #2: R (.rodata varsa sayfa hizali, sadece okunabilir)
+    eger u(ro_uz) > 0
+        phdr_yaz(cikti, PT_LOAD, PF_R, yer.r_off, yer.ro_vaddr, ro_uz, ro_uz)
     son
 
-    -- 4. .text bolumu
+    -- 4. PT_LOAD #3: RW (.data varsa sayfa hizali)
+    eger u(data_uz) > 0
+        phdr_yaz(cikti, PT_LOAD, PF_R \ PF_W, yer.d_off, yer.data_vaddr, data_uz, data_uz)
+    son
+
+    -- 5. .text bolumu
     enc.yaz_baytlar(cikti, text.veri, text.uzunluk)
 
-    -- 5. Sayfa hizalama boslugu + .data bolumu
-    eger u(data.uzunluk) > 0
-        bosluk = yer.d_off - cikti.uzunluk
-        enc.yaz_sifirlar(cikti, bosluk)
-        enc.yaz_baytlar(cikti, data.veri, data.uzunluk)
+    -- 6. Sayfa hizalama boslugu + .rodata bolumu
+    eger u(ro_uz) > 0
+        bosluk_r = yer.r_off - cikti.uzunluk
+        enc.yaz_sifirlar(cikti, bosluk_r)
+        enc.yaz_baytlar(cikti, rodata.veri, ro_uz)
+    son
+
+    -- 7. Sayfa hizalama boslugu + .data bolumu
+    eger u(data_uz) > 0
+        bosluk_d = yer.d_off - cikti.uzunluk
+        enc.yaz_sifirlar(cikti, bosluk_d)
+        enc.yaz_baytlar(cikti, data.veri, data_uz)
     son
 
     dondur cikti
+son
+
+umumi fonk *enc.Tampon elf_olustur(text: *enc.Tampon, data: *enc.Tampon, entry_off: b64)
+    dondur elf_olustur_ro(text, bos, data, entry_off)
 son
 
 umumi fonk b64 elf_dosyaya_yaz(yol: *b8, elf_buf: *enc.Tampon)

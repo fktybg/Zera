@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-ZERA_BIN="${1:-./zera-bin-f6}"
+ZERA_BIN="${1:-./zera-bin-f7}"
 KOK="$(pwd)"
 TDIR="$(mktemp -d /tmp/zera_hepsi.XXXXXX)"
 trap 'rm -rf "$TDIR" /tmp/zera_cg_test' EXIT
@@ -572,6 +572,221 @@ run_cd_neg "cd_mahrem_ret1_tip" $'ekle y = "yardim"\nmahrem fonk b32 ana()\n    
 run_cd_neg "cd_mahrem_ret2_tip_ilk" $'ekle y = "yardim"\nmahrem fonk b32 ana()\n    p, e = y.sizinti_ret2()\n    dondur 0\nson' "mahrem donus tipine erisilemez"
 run_cd_neg "cd_mahrem_ret2_tip_ikinci" $'ekle y = "yardim"\nmahrem fonk b32 ana()\n    e, p = y.sizinti_ret2_ikinci()\n    dondur 0\nson' "mahrem donus tipine erisilemez"
 run_cd_neg "cd_fn_ptr_cift" $'mahrem fonk (b64, b32) f()\n    dondur 1, 2\nson\nmahrem fonk b32 ana()\n    fp: *fonk b64(b64) = adres(f)\n    a, b = fp(1)\n    dondur 0\nson' "fonksiyon isaretcisi cift donus v1"
+
+echo "--- 5) Saf CTFE + .rodata testleri ---"
+CTFE_DIR="$TDIR/ctfe"
+mkdir -p "$CTFE_DIR"
+
+cat > "$CTFE_DIR/yardim.zr" <<'Z'
+umumi kume Renk
+    KIRMIZI = 10
+    YESIL = 20
+son
+
+umumi sabit DIS_K = 4
+mahrem sabit DIS_GIZLI = 99
+umumi sabit DIS_LUT: b32 = [11, 22, 33]
+umumi sabit DIS_STR = "dis-ro"
+
+mahrem yapi GizliY
+    a: b64
+    b: b64
+son
+Z
+
+cat > "$CTFE_DIR/poz_ctfe.zr" <<'Z'
+ekle y = "yardim"
+
+sabit ILERI = SONRA + 5
+sabit SONRA = 7
+
+sabit M = 16
+sabit N = 8
+sabit K = y.DIS_K
+sabit BLOK_BAYT = K * 4
+sabit ELEMAN = M * N
+sabit MASKE = (1 // 4) - 1
+sabit KAY_SAG = 128 \\ 3
+sabit XOR_TEST = 0b1010 # 0b1100
+sabit OR_TEST = 0b1000 \ 0b0010
+sabit AND_TEST = 0b1111 @ 0b0101
+sabit MOD_TEST = 23 ; 5
+sabit BOL_NEG = i(-20) / i(3)
+sabit SHIFT_NEG = i(-16) \\ i(2)
+sabit BIT_NOT = (~0) @ 0xFF
+sabit KARS_TEST = (3 < 5) ve (10 >= 10) ve (4 != 5) ve (degil 0)
+sabit VEYA_TEST = (0 veya (1 == 1))
+sabit KISA_DEVRE = 0 ve (1 / 0)
+sabit KISA_VEYA = 1 veya (1 / 0)
+sabit KUME_SAB = y.Renk.YESIL + 2
+
+yapi MatBaslik
+    a: b32
+    b: b64
+son
+
+sabit BASLIK_BOY = boyut(MatBaslik)
+sabit BASLIK_HIZA = hiza(MatBaslik)
+sabit DAR_SAB: b8 = 0x1234
+
+sabit MESAJ = "merhaba\n"
+sabit MESAJ_UZ = MESAJ.uzunluk
+sabit LIT_UZ = "abc\t".uzunluk
+sabit DIS_STR_UZ = y.DIS_STR.uzunluk
+
+sabit LUT8 = [1, 2, 3 + 4]
+sabit LUT32: b32 = [1000, 2000, BLOK_BAYT, y.Renk.KIRMIZI]
+sabit LUT64: b64 = [1 // 40, ELEMAN, BASLIK_BOY]
+sabit LUT32_UZ = LUT32.uzunluk
+sabit DIS_LUT_UZ = y.DIS_LUT.uzunluk
+
+mahrem g_ctfe: b64 = BLOK_BAYT + ILERI
+mahrem g_dar: b8 = 0xABCD
+
+fonk b32 ana()
+    eger ILERI != 12 veya ELEMAN != 128 veya BLOK_BAYT != 16
+        dondur 1
+    son
+    eger MASKE != 15 veya KAY_SAG != 16 veya XOR_TEST != 6
+        dondur 2
+    son
+    eger OR_TEST != 10 veya AND_TEST != 5 veya MOD_TEST != 3
+        dondur 3
+    son
+    eger i(BOL_NEG) != -6 veya i(SHIFT_NEG) != -4 veya BIT_NOT != 255
+        dondur 4
+    son
+    eger KARS_TEST != 1 veya VEYA_TEST != 1 veya KISA_DEVRE != 0 veya KISA_VEYA != 1
+        dondur 5
+    son
+    eger KUME_SAB != 22 veya DAR_SAB != 0x34
+        dondur 6
+    son
+    eger BASLIK_BOY != 16 veya BASLIK_HIZA != 8
+        dondur 7
+    son
+    eger MESAJ_UZ != 8 veya LIT_UZ != 4 veya DIS_STR_UZ != 6
+        dondur 8
+    son
+    eger LUT8.uzunluk != 3 veya LUT8[0] != 1 veya LUT8[2] != 7
+        dondur 9
+    son
+    eger LUT32_UZ != 4 veya LUT32[0] != 1000 veya LUT32[2] != 16 veya LUT32[3] != 10
+        dondur 10
+    son
+    eger LUT64[0] != (1 // 40) veya LUT64[1] != 128 veya LUT64[2] != 16
+        dondur 11
+    son
+    eger DIS_LUT_UZ != 3 veya y.DIS_LUT[1] != 22
+        dondur 12
+    son
+    eger g_ctfe != 28 veya g_dar != 0xCD
+        dondur 13
+    son
+    s1: *b8 = "tekil_rodata_metin"
+    s2: *b8 = "tekil_rodata_metin"
+    eger s1 != s2
+        dondur 14
+    son
+    s3: *b8 = MESAJ
+    s4: *b8 = "merhaba\n"
+    eger s3 != s4
+        dondur 15
+    son
+    eger MESAJ[0] != 'm' veya y.DIS_STR[0] != 'd'
+        dondur 16
+    son
+    dondur 0
+son
+Z
+
+if err=$("$ZERA_BIN" -kok "$CTFE_DIR" "$CTFE_DIR/poz_ctfe.zr" -o "$CTFE_DIR/poz_ctfe" 2>&1); then
+  "$CTFE_DIR/poz_ctfe" >/dev/null 2>&1
+  rc=$?
+  if [[ "$rc" -eq 0 ]]; then
+    ok "poz_ctfe"
+  else
+    fail "poz_ctfe" "cikis kodu=$rc (beklenen 0)"
+  fi
+  if command -v readelf >/dev/null 2>&1; then
+    if readelf -Wl "$CTFE_DIR/poz_ctfe" | python3 -c '
+import re, sys
+fl = re.findall(r"^\s*LOAD\s+.*\s+(R E|RW|R)\s+0x", sys.stdin.read(), re.M)
+sys.exit(0 if fl == ["R E", "R", "RW"] else 1)
+'; then
+      ok "ro_uc_segment"
+    else
+      fail "ro_uc_segment" "beklenen PT_LOAD bayraklari: R E, R, RW"
+    fi
+  else
+    ok "ro_uc_segment"
+  fi
+else
+  fail "poz_ctfe" "derleme hatasi: $(echo "$err" | tail -n 1)"
+  fail "ro_uc_segment" "poz_ctfe derlenemedi"
+fi
+
+run_ctfe_neg() {
+  local name="$1"
+  local flag="$2"
+  local body="$3"
+  local expected="$4"
+  local src_f="$CTFE_DIR/neg_${name}.zr"
+  local out_f="$CTFE_DIR/neg_${name}"
+  local err_f="$CTFE_DIR/neg_${name}.err"
+  printf "%s\n" "$body" > "$src_f"
+  if [[ -n "$flag" ]]; then
+    "$ZERA_BIN" "$flag" -kok "$CTFE_DIR" "$src_f" -o "$out_f" >/dev/null 2>"$err_f"
+  else
+    "$ZERA_BIN" -kok "$CTFE_DIR" "$src_f" -o "$out_f" >/dev/null 2>"$err_f"
+  fi
+  if [[ $? -eq 0 ]]; then
+    fail "$name" "derleme hatasi bekleniyordu"
+  else
+    local line
+    line="$(head -n 1 "$err_f")"
+    if [[ "$line" != *"$expected"* ]]; then
+      fail "$name" "yanlis hata: $line (beklenen: $expected)"
+    else
+      ok "$name"
+    fi
+  fi
+}
+
+run_ctfe_neg "ctfe_dongusel" "" $'sabit A = B\nsabit B = A\nfonk b32 ana()\n    dondur 0\nson' "dongusel sabit tanimi"
+run_ctfe_neg "ctfe_sifir_bol" "" $'sabit Z = 10 / 0\nfonk b32 ana()\n    dondur 0\nson' "sabit ifadesinde sifira bolme"
+run_ctfe_neg "ctfe_disi" "" $'fonk b64 f()\n    dondur 1\nson\nsabit X = f()\nfonk b32 ana()\n    dondur 0\nson' "ifade derleme zamaninda hesaplanamiyor"
+run_ctfe_neg "ctfe_tanimsiz_ad" "" $'sabit X = olmayan\nfonk b32 ana()\n    dondur 0\nson' "tanimsiz veya kapsamsiz ad"
+run_ctfe_neg "ctfe_mahrem_sabit" "" $'ekle y = "yardim"\nsabit X = y.DIS_GIZLI\nfonk b32 ana()\n    dondur 0\nson' "mahrem sabite erisilemez"
+run_ctfe_neg "ctfe_mahrem_boyut" "" $'ekle y = "yardim"\nsabit X = boyut(y.GizliY)\nfonk b32 ana()\n    dondur 0\nson' "mahrem yapiya erisilemez"
+run_ctfe_neg "ctfe_global_disi" "" $'fonk b64 f()\n    dondur 1\nson\nmahrem g: b64 = f()\nfonk b32 ana()\n    dondur 0\nson' "ifade derleme zamaninda hesaplanamiyor"
+run_ctfe_neg "ro_dbg_str_indeks" "" $'fonk b32 ana()\n    s = "abc"\n    s[0] = 65\n    dondur 0\nson' "salt okunur (.rodata)"
+run_ctfe_neg "ro_dbg_sabit_dizi" "-d" $'sabit LUT: b32 = [1, 2, 3]\nfonk b32 ana()\n    LUT[0] = 9\n    dondur 0\nson' "salt okunur (.rodata)"
+run_ctfe_neg "ro_dbg_be_yaz" "-d" $'fonk b32 ana()\n    s = "abc"\n    be(s, 1).b8 = 65\n    dondur 0\nson' "salt okunur (.rodata)"
+run_ctfe_neg "ro_dbg_cast_yaz" "-d" $'fonk b32 ana()\n    s = "abc"\n    p: *b8 = *b8(s)\n    p[0] = 65\n    dondur 0\nson' "salt okunur (.rodata)"
+run_ctfe_neg "ro_dbg_dis_lut" "-d" $'ekle y = "yardim"\nfonk b32 ana()\n    y.DIS_LUT[0] = 9\n    dondur 0\nson' "salt okunur (.rodata)"
+
+for rmod in -k -dg; do
+  rname="ro_rel_${rmod#-}_koruma"
+  cat > "$CTFE_DIR/${rname}.zr" <<'Z'
+sabit LUT: b32 = [1, 2, 3]
+fonk b32 ana()
+    LUT[0] = 9
+    dondur 0
+son
+Z
+  if "$ZERA_BIN" "$rmod" -kok "$CTFE_DIR" "$CTFE_DIR/${rname}.zr" -o "$CTFE_DIR/${rname}" >/dev/null 2>"$CTFE_DIR/${rname}.err"; then
+    sh -c '"$1" >/dev/null 2>&1' _ "$CTFE_DIR/${rname}" >/dev/null 2>&1
+    rc=$?
+    if [[ "$rc" -eq 139 ]]; then
+      ok "$rname"
+    else
+      fail "$rname" "beklenen SIGSEGV=139, alinan=$rc"
+    fi
+  else
+    fail "$rname" "$rmod modunda derleme hatasi: $(head -n 1 "$CTFE_DIR/${rname}.err")"
+  fi
+done
 
 echo "=== OZET: PASS=$PASS FAIL=$FAIL ==="
 [[ "$FAIL" -eq 0 ]]

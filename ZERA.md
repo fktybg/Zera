@@ -19,7 +19,7 @@ durum değişikliği → `sed -i` (tek satır). Tam yeniden yazım YOK.
 - Faz 1: io.zr TAMAM (ac/oku/yaz/kapat/uzunluk_sifira/yol_sifirli; izin param)
 - Faz 1: core/io.zr, core/string.zr, core/memory.zr TAMAM
 - Faz 4: compiler/lexer.zr, compiler/parser.zr, compiler/enc.zr, compiler/elf.zr, compiler/codegen.zr, compiler/zera.zr TAMAM (zera-bin-f5, self-host sabit nokta)
-- Hedef: Faz 4 + Kuant v1 + Faz 5/1 RAX/RDX TAMAM (zera-bin-f6, PASS=46) → sıradaki: saf CTFE + .rodata
+- Hedef: Faz 4 + Kuant v1 + Faz 5/1 RAX/RDX + Faz 5/2a saf CTFE/.rodata TAMAM (zera-bin-f7, PASS=62) → sıradaki: saf CTFE 2b (AST yorumlayici) veya Linear Scan IR
 
 ## Derleyici dersleri (elf.zr / compiler.zr birim test listesi)
 1. Modül dönüşümünde tanım envanteri (Tok/ARGREGS/R8-R15 kaybı)
@@ -77,3 +77,4 @@ volatile/atomik/inline-asm | Faz 5 kilitli: Linear Scan IR, RAX/RDX çoklu dön�
 - [TEMIZLIK] test_kaydir kalici olarak test_hepsi.sh icine eklendi (PASS=32 FAIL=0); MIT LICENSE dogrulandi/eklendi
 - [FAZ-4/KUANT] grup_kodla + KodTampon + 256->32 veri_paketle eklendi (is_mi param, 2 adimli inlier taban, 12K vs N*delta, isaretsiz kayipsiz HAM geri donus, en yakin giris); test_kuant.zr round-trip/sinir testleri ve test_hepsi.sh PASS=32 FAIL=0
 - [FAZ-5/RAX-RDX] fonk (T1, T2) / dondur e1, e2 / v, e = f(...) + v: T1, e: T2 = f(...) + '_' atlama eklendi; sessiz hata yutma engeli ve dis modul ret_yapi/ret2_yapi mahrem sizinti denetimi kapatildi; zera-bin-f6 self-host sabit nokta (127167B), test_hepsi.sh PASS=46 FAIL=0
+- [FAZ-5/CTFE-RODATA] elf.zr: 3. PT_LOAD segmenti (PF_R .rodata, yerlesim_hesapla_ro/elf_olustur_ro; eski imzalar korundu); parser.zr/codegen.zr: tek satirlik CTFE ifade katlama (ileri/capraz referans, dongu/sifir-bolme engeli), sabit dizi/metin ve tekillestirilmis string literalleri .rodata icinde (FIX_RODATA), global ilk deger CTFE yamama; Secenek 3: PF_R her modda kilitli, derleme zamani yazma engeli -d acikken (-k/-dg kapali); zera-bin-f7 self-host sabit nokta (143376B, f7-b == f7-c), test_hepsi.sh PASS=62 FAIL=0
