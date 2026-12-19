@@ -91,26 +91,17 @@ fonk b64 artik_isaretli_oku(artik_ptr: *b8, artik_bayt: b8, indeks: b64)
     eger artik_bayt == 1
         p = be(artik_ptr, indeks)
         v = b64(p.b8)
-        eger u(v) >= 128
-            v = v - 256
-        son
-        dondur v
+        dondur i(v // 56) \\ 56
     son
     eger artik_bayt == 2
-        p = be(artik_ptr, indeks * 2)
+        p = be(artik_ptr, indeks // 1)
         v = b64(p.b16)
-        eger u(v) >= 32768
-            v = v - 65536
-        son
-        dondur v
+        dondur i(v // 48) \\ 48
     son
     eger artik_bayt == 4
-        p = be(artik_ptr, indeks * 4)
+        p = be(artik_ptr, indeks // 2)
         v = b64(p.b32)
-        eger u(v) >= 2147483648
-            v = v - 4294967296
-        son
-        dondur v
+        dondur i(v // 32) \\ 32
     son
     dondur 0
 son
@@ -169,7 +160,7 @@ umumi fonk b32 akis_kur(ac: *AkisCozucu, g: *GrupTanim, tablo: *BTablo, kod_buf:
         eger g.bit_gen != 8 ve g.bit_gen != 16 ve g.bit_gen != 32 ve g.bit_gen != 64
             dondur Kuant_Hata.HATALI_GENISLIK
         son
-        elem_bayt: b64 = u(b64(g.bit_gen)) / 8
+        elem_bayt: b64 = u(b64(g.bit_gen)) \\ 3
         toplam_ham: b64 = guz * elem_bayt
         eger u(kof) > u(kod_buf_uz)
             dondur Kuant_Hata.HATALI_SINIR
@@ -221,7 +212,7 @@ umumi fonk b32 akis_kur(ac: *AkisCozucu, g: *GrupTanim, tablo: *BTablo, kod_buf:
         dondur Kuant_Hata.HATALI_BAYRAK
     son
 
-    kod_bayt: b64 = (u(guz) + 1) / 2
+    kod_bayt: b64 = (u(guz) + 1) \\ 1
     eger u(kof) > u(kod_buf_uz)
         dondur Kuant_Hata.HATALI_SINIR
     son
@@ -240,7 +231,7 @@ umumi fonk b32 akis_kur(ac: *AkisCozucu, g: *GrupTanim, tablo: *BTablo, kod_buf:
     -- Tek sayili grup uzunlugunda son baytin kullanilmayan ust nibble'i 0 olmali
     eger u(guz) > 0 ve (u(guz) @ 1) == 1
         son_bp: *b8 = be(kp, kod_bayt - 1)
-        eger (u(b64(son_bp.b8)) / 16) != 0
+        eger (u(b64(son_bp.b8)) \\ 4) != 0
             dondur Kuant_Hata.HATALI_DOLGU
         son
     son
@@ -348,13 +339,13 @@ umumi fonk b32 sonraki_oku(ac: *AkisCozucu, out: *b64)
         son
     son
 
-    bp: *b8 = be(ac.kod_ptr, u(idx) / 2)
+    bp: *b8 = be(ac.kod_ptr, u(idx) \\ 1)
     bv: b64 = b64(bp.b8)
     kod: b64 = 0
     eger (u(idx) @ 1) == 0
         kod = u(bv) @ 15
     yoksa
-        kod = (u(bv) / 16) @ 15
+        kod = (u(bv) \\ 4) @ 15
     son
 
     val: b64 = ac.taban + tablo_deger_oku(ac.tablo_ptr, ac.tablo_tur, kod)

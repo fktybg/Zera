@@ -19,7 +19,7 @@ durum değişikliği → `sed -i` (tek satır). Tam yeniden yazım YOK.
 - Faz 1: io.zr TAMAM (ac/oku/yaz/kapat/uzunluk_sifira/yol_sifirli; izin param)
 - Faz 1: core/io.zr, core/string.zr, core/memory.zr TAMAM
 - Faz 4: compiler/lexer.zr, compiler/parser.zr, compiler/enc.zr, compiler/elf.zr, compiler/codegen.zr, compiler/zera.zr TAMAM (zera-bin-f5, self-host sabit nokta)
-- Hedef: Faz 4 bootstrap TAMAM (Python dışı zera-bin-f5) → sonraki: Faz 5 (Linear Scan IR, RAX/RDX, CTFE+.rodata, k32/k64)
+- Hedef: Faz 4 TAMAM (zera-bin-f5, PASS=31) → sıradaki: kuant.zr grup_kodla, sonra Faz 5
 
 ## Derleyici dersleri (elf.zr / compiler.zr birim test listesi)
 1. Modül dönüşümünde tanım envanteri (Tok/ARGREGS/R8-R15 kaybı)
@@ -57,3 +57,22 @@ volatile/atomik/inline-asm | Faz 5 kilitli: Linear Scan IR, RAX/RDX çoklu dön�
 - [FAZ-4] zera-bin-f5 bootstrap sabit nokta (118264B): kök-göreli ekle [ad =] "yol", -kok <dizin>, aynı dosya adlı modül ayrımı, 5 sembol türünde zorunlu umumi/mahrem denetimi, global fallback temizliği; 5 regresyon + modül pozitif/negatif + döngüsel ekle testleri yeşil
 - [M-DILI] Zera = M'nin sıfır-bağımlılıklı devamı; not edilen fikirler (palette, adaptive group sizes, +b tabloları, residual, min-value base, group descriptor, outlier, on-the-fly decode) çekirdek dışı core/ sayısal kütüphane hedefi olarak korundu
 - [FAZ-4/KUANT] core/kuant.zr + test_kuant.zr eklendi (zera-bin-f5 ile Kuant v1 OK!, exit=0): BTablo (16B, B8_U/B16_U/B32_U/B64_U), GrupTanim (32B), 12B aykırı çifti, ham kip, kayıplı kip, negatif taban, 1/2/4B işaretli artık, tek sayılı grup dolgu ve sınır red testleri geçti
+- [BIT-KAYDIR] Mevcut // (shl) ve \\ (u()->shr, i()->sar) dogrulandi (test_kaydir=0); <</>> takma adi eklenmeyecek. core/kuant.zr bolmeleri ve artik_isaretli_oku // ve \\ ile sadelestirildi; test_hepsi.sh PASS=31 FAIL=0
+- [REPO] GitHub main senkron (https://github.com/fktybg/Zera.git), .gitignore ve test_hepsi.sh yayinda
+
+## Sıralı yol haritası (19 Ara 2026)
+### Tamamlanan
+1. Faz 1: core/io.zr, core/string.zr, core/memory.zr
+2. Faz 3A-3D: zera.py v0.4-v0.7 (+b ELF64, be/bc, p-q, // \\ ; @ \ #, kisa devre)
+3. Faz 4: self-host zera-bin-f5 (118264B, Python'suz sabit nokta)
+4. Faz 4: kok-goreli ekle [ad =] "yol", -kok, 5 turde umumi/mahrem, kapsamli sabit sizinti engeli
+5. core/kuant.zr v1 cozucu + test_kuant.zr (heap'siz, 16B BTablo B8_U-B64_U, 32B GrupTanim, 12B aykiri, HAM/kayipli)
+6. // ve \\ dogrulamasi + core/kuant.zr sadelestirmesi
+7. test_hepsi.sh (PASS=31 FAIL=0) + GitHub main senkronizasyonu
+
+### Yapılacaklar (sıralı)
+1. Kisa temizlik: test_kaydir'i test_hepsi.sh'e ekle, (opsiyonel) MIT LICENSE ekle, kuant.zr + ZERA.md commit/push
+2. core/kuant.zr v1 paketleyici (grup_kodla): disaridan *BTablo (Secenek A), is_mi (gerekirse Kuant_Bayrak.ISARETLI=8), en yakin +b giris, maliyet tabanli aykiri eleme (12K vs N*delta), 256->32 acgozlu bol/birlestir (18 aykiri / 224B baslik esigi), HAM geri donus, ayri tampon API + round-trip testi
+3. Kuant v1.5/v2 (opsiyonel): ayri tablo_kur, ZERA sihirli baytli dosya kabi, gerekirse artik_taban veya FP16/BF16 kayipli kip
+4. Faz 5 (her adimda test_hepsi.sh): RAX/RDX coklu donus + hata temsili -> saf CTFE + .rodata -> Linear Scan IR -> IEEE-754 k32/k64 + AI dusuk bit -> kalan C kararlari (struct-by-value, widen, volatile/atomik/inline-asm)
+5. Faz 6 (AI/GEMM): i-k-j + fused Kuant matvec olcumu -> enc.zr SIMD (SSE2/AVX2) -> hibrit satir+bloklama + cok cekirdek (clone/futex) -> gerekirse disk streaming icin cift tamponlu asenkron I/O
