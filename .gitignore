@@ -1,0 +1,33 @@
+# Derlenmiş ikililer ve çıktılar
+zera-bin*
+zera-f*
+*.o
+*.s
+*.out
+/faz1
+/faz1_ref
+/mini
+/strtst
+/strtst_ref
+/test
+/test_ref
+/test_codegen
+/test_dogrula
+/test_elf
+/test_kuant
+/test_lexer
+/test_parser
+/wrap
+
+# Geçici / Python / editör dosyaları
+__pycache__/
+*.pyc
+*.swp
+*~
+*.bak
+*.log
+
+# Anahtar ve ortam dosyaları (token asla repoya girmesin)
+.env
+.env.*
+*.token

@@ -1,0 +1,74 @@
+ekle "compiler/lexer"
+ekle "compiler/parser"
+
+fonk b32 ana()
+    kod = "ekle \"core/io\" sabit PI [hesap] = 3 kume Durum A B = 5 son yapi Nokta x: b32 sonraki: *Nokta son umumi fonk b32 hesap(a, b: b32, cb: *fonk b32(b32)) p: *b8 = yeni b8[4] eger u(a) < u(b) dondur cb(be(p, 1).b8) yoksa dongu kir son son birak p dondur 0 son"
+
+    lx: *lexer.Lexer = lexer.lexer_olustur(kod, kod.uzunluk)
+    pr: *parser.Parser = parser.parser_olustur(lx)
+    kok: *parser.Dugum = parser.program_coz(pr)
+
+    eger pr.hata != 0 veya kok == bos
+        parser.parser_sil(pr)
+        birak lx
+        dondur 1
+    son
+    eger kok.tur != parser.Dugum_Turu.DUGUM_PROGRAM
+        dondur 2
+    son
+
+    oge: *parser.Dugum = kok.ek
+    sayac: b32 = 0
+    eger oge == bos veya oge.tur != parser.Dugum_Turu.DUGUM_EKLE
+        dondur 3
+    son
+    oge = oge.sonraki
+    sayac = sayac + 1
+
+    eger oge == bos veya oge.tur != parser.Dugum_Turu.DUGUM_SABIT
+        dondur 4
+    son
+    oge = oge.sonraki
+    sayac = sayac + 1
+
+    eger oge == bos veya oge.tur != parser.Dugum_Turu.DUGUM_KUME
+        dondur 5
+    son
+    oge = oge.sonraki
+    sayac = sayac + 1
+
+    eger oge == bos veya oge.tur != parser.Dugum_Turu.DUGUM_YAPI
+        dondur 6
+    son
+    oge = oge.sonraki
+    sayac = sayac + 1
+
+    eger oge == bos veya oge.tur != parser.Dugum_Turu.DUGUM_FONK
+        dondur 7
+    son
+
+    -- hesap fonksiyonunda 3 parametre (a, b, cb) olmali
+    p_say: b32 = 0
+    pg: *parser.Dugum = oge.sag
+    dongu
+        eger pg == bos
+            kir
+        son
+        p_say = p_say + 1
+        pg = pg.sonraki
+    son
+    eger p_say != 3
+        dondur 8
+    son
+
+    oge = oge.sonraki
+    sayac = sayac + 1
+
+    eger oge != bos veya sayac != 5
+        dondur 9
+    son
+
+    parser.parser_sil(pr)
+    birak lx
+    dondur 0
+son

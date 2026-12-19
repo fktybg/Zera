@@ -1,0 +1,78 @@
+ekle "core/io"
+ekle "core/string"
+ekle "core/memory"
+
+fonk b64 topla2(x: b64, y: b64)
+    dondur x + y
+son
+
+fonk b64 sekiz_param(a: b64, b: b64, c: b64, d: b64, e: b64, f: b64, g: b64, h: b64)
+    dondur a + b + c + d + e + f + g + h
+son
+
+fonk b32 ana()
+    -- 1. string.sayi_yaz + esit_uzunluk + esit_mi + io.yaz
+    buf = yeni b8[32]
+    uz = string.sayi_yaz(123456, buf)
+    eger uz != 6
+        dondur 1
+    son
+    beklenen = "123456"
+    eger string.esit_uzunluk(buf, beklenen, beklenen.uzunluk) != 1
+        dondur 2
+    son
+    beklenen_z = yeni b8[7]
+    memory.kop(beklenen_z, beklenen, 6)
+    beklenen_z[6] = 0
+    eger string.esit_mi(buf, beklenen_z) != 1
+        dondur 9
+    son
+    io.yaz(1, buf, uz)
+    nl = "\n"
+    io.yaz(1, nl, 1)
+
+    -- 2. memory.kop / dlr / sfa / karsi
+    buf2 = yeni b8[32]
+    memory.dlr(buf2, 65, 6)
+    eger memory.karsi(buf, buf2, 6) == 0
+        dondur 3
+    son
+    memory.kop(buf2, buf, 6)
+    eger memory.karsi(buf, buf2, 6) != 0
+        dondur 4
+    son
+    memory.sfa(buf2, 6)
+    eger buf2[0] != 0
+        dondur 5
+    son
+
+    -- 3. *fonk pointer + adres(p[n])/be/bc/p-q + >6 param
+    cb: *fonk b64(b64, b64) = adres(topla2)
+    eger cb(10, 20) != 30
+        dondur 6
+    son
+    p32 = yeni b32[4]
+    p32[2] = 77
+    p32_ileri = adres(p32[2])
+    eger p32_ileri[0] != 77
+        dondur 7
+    son
+    eger (p32_ileri - p32) != 8
+        dondur 10
+    son
+    eger be(p32, 8).b32 != 77
+        dondur 11
+    son
+    eger bc(p32_ileri, 8) != p32
+        dondur 12
+    son
+    eger sekiz_param(1, 2, 3, 4, 5, 6, 7, 8) != 36
+        dondur 8
+    son
+
+    birak buf
+    birak buf2
+    birak beklenen_z
+    birak p32
+    dondur 0
+son

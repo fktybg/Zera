@@ -1,0 +1,6 @@
+fonk b32 ana()
+    a: b32 = 4294967295
+    b: b32 = 1
+    c = a + b
+    dondur c
+son

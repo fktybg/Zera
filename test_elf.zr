@@ -1,0 +1,47 @@
+-- test_elf.zr — Zera ile yazilan compiler/enc + compiler/elf ilk ELF64 uretimi
+
+ekle "compiler/enc"
+ekle "compiler/elf"
+
+fonk b32 ana()
+    text = enc.tampon_olustur(256)
+    data = enc.tampon_olustur(64)
+
+    -- .data icerisine mesaj yerlestir (offset 0)
+    mesaj = "Merhaba Zera ELF64!\n"
+    mesaj_off = data.uzunluk
+    enc.yaz_baytlar(data, mesaj, mesaj.uzunluk)
+
+    -- Yerlesim bilgisini onceden hesapla (RIP-relative yama icin)
+    yer: elf.Elf_Yerlesim
+    -- Komut dizisi uzunlugunu bilmek icin once kodu uretip sonra yama yapiyoruz:
+    -- 1) write(1, msg, mesaj.uzunluk)
+    enc.enc_mov_i(text, enc.Kayit.RAX, 1)
+    enc.enc_mov_i(text, enc.Kayit.RDI, 1)
+    reloc_msg = enc.enc_lea_rel(text, enc.Kayit.RSI)
+    enc.enc_mov_i(text, enc.Kayit.RDX, mesaj.uzunluk)
+    enc.enc_syscall(text)
+
+    -- 2) exit(42)
+    enc.enc_mov_i(text, enc.Kayit.RAX, 60)
+    enc.enc_mov_i(text, enc.Kayit.RDI, 42)
+    enc.enc_syscall(text)
+
+    -- Yerlesimi hesapla ve RIP-relative adres yamasini uygula
+    elf.yerlesim_hesapla(text.uzunluk, data.uzunluk, 0, adres(yer))
+    elf.yama_rip32(text, reloc_msg, yer.text_vaddr, yer.data_vaddr + mesaj_off)
+
+    -- ELF64 binary olustur ve /tmp/zera_ilk_elf dosyasina yaz
+    elf_ikili = elf.elf_olustur(text, data, 0)
+    cikti_yol = "/tmp/zera_ilk_elf"
+    sonuc = elf.elf_dosyaya_yaz(cikti_yol, elf_ikili)
+
+    enc.tampon_sil(text)
+    enc.tampon_sil(data)
+    enc.tampon_sil(elf_ikili)
+
+    eger sonuc != 0
+        dondur 1
+    son
+    dondur 0
+son

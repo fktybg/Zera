@@ -1,0 +1,41 @@
+ekle "compiler/lexer"
+
+fonk b32 ana()
+    kaynak = "fonk b32 ana() dondur 0x2A + 0b101 son"
+    lx: *lexer.Lexer = lexer.lexer_olustur(kaynak, kaynak.uzunluk)
+    tok: lexer.Token
+    sayac: b64 = 0
+    deger42: b64 = 0
+    deger5: b64 = 0
+
+    dongu
+        r: b32 = lexer.sonraki_token(lx, adres(tok))
+        eger r == 0
+            kir
+        son
+        sayac = sayac + 1
+        eger sayac == 7
+            eger tok.tur != lexer.Token_Turu.SAYI veya tok.deger != 42
+                birak lx
+                dondur 2
+            son
+            deger42 = tok.deger
+        son
+        eger sayac == 9
+            eger tok.tur != lexer.Token_Turu.SAYI veya tok.deger != 5
+                birak lx
+                dondur 3
+            son
+            deger5 = tok.deger
+        son
+    son
+
+    birak lx
+    eger tok.tur == lexer.Token_Turu.HATA
+        dondur 4
+    son
+    eger sayac != 10 veya deger42 != 42 veya deger5 != 5
+        dondur 1
+    son
+    dondur 0
+son

@@ -1,0 +1,51 @@
+ekle "core/io"
+ekle "compiler/lexer"
+ekle "compiler/parser"
+ekle "compiler/enc"
+ekle "compiler/elf"
+ekle "compiler/codegen"
+
+fonk b32 ana()
+    kaynak = "sabit KAT [ana] = 2 kume Kod OK = 42 son yapi Kutu a: b32 b: b64 son fonk b64 topla2(x, y: b64) dondur x + y son fonk b64 sekiz(a, b, c, d, e, f, g, h: b64) dondur a + b + c + d + e + f + g + h son fonk b64 dongu_don() i0: b64 = 0 dongu i0 = i0 + 1 eger i0 == 2 devam son eger i0 == 4 dondur 10 son son dondur 0 son fonk b32 ana() k: Kutu k.a = 10 p: *b32 = yeni b32[4] p[2] = 77 q: *b32 = adres(p[2]) eger (q - p) != 8 dondur 1 son eger be(p, 8).b32 != 77 dondur 2 son eger bc(q, 8) != p dondur 3 son cb: *fonk b64(b64, b64) = adres(topla2) eger cb(10, 20) != 30 dondur 4 son eger sekiz(1, 2, 3, 4, 5, 6, 7, 8) != 36 dondur 5 son eger dongu_don() != 10 dondur 6 son eger (0 ve (1 / 0)) != 0 dondur 7 son eger (1 veya (1 / 0)) != 1 dondur 8 son eger KAT != 2 dondur 9 son msg = \"Zera CG OK!\\n\" sistem(1, 1, msg, msg.uzunluk) birak p dondur b32(Kod.OK) son"
+
+    lx: *lexer.Lexer = lexer.lexer_olustur(kaynak, kaynak.uzunluk)
+    pr: *parser.Parser = parser.parser_olustur(lx)
+    kok: *parser.Dugum = parser.program_coz(pr)
+    eger pr.hata != 0 veya kok == bos
+        eger pr.hata != 0
+            io.yaz(2, pr.hata_mesaj, pr.hata_uz)
+            nl_p = "\n"
+            io.yaz(2, nl_p, 1)
+        son
+        parser.parser_sil(pr)
+        birak lx
+        dondur 1
+    son
+
+    cg: *codegen.Codegen = codegen.cg_olustur()
+    m_ad = "ana_mod"
+    md: *codegen.Modul = codegen.cg_modul_ekle(cg, m_ad, m_ad.uzunluk, kok)
+    eger codegen.cg_derle(cg, md) == 0
+        io.yaz(2, cg.hata_mesaj, cg.hata_uz)
+        nl_c = "\n"
+        io.yaz(2, nl_c, 1)
+        codegen.cg_sil(cg)
+        parser.parser_sil(pr)
+        birak lx
+        dondur 2
+    son
+
+    ebuf: *enc.Tampon = codegen.cg_elf_uret(cg)
+    yol = "/tmp/zera_cg_test"
+    rc: b64 = elf.elf_dosyaya_yaz(yol, ebuf)
+
+    enc.tampon_sil(ebuf)
+    codegen.cg_sil(cg)
+    parser.parser_sil(pr)
+    birak lx
+
+    eger i(rc) != 0
+        dondur 3
+    son
+    dondur 0
+son
