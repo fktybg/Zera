@@ -77,3 +77,4 @@ volatile/atomik/inline-asm | Faz 5 kilitli: Linear Scan IR, RAX/RDX çoklu dön�
 4. Faz 5 (her adimda test_hepsi.sh): RAX/RDX coklu donus + hata temsili -> saf CTFE + .rodata -> Linear Scan IR -> IEEE-754 k32/k64 + AI dusuk bit -> kalan C kararlari (struct-by-value, widen, volatile/atomik/inline-asm)
 5. Faz 6 (AI/GEMM): i-k-j + fused Kuant matvec olcumu -> enc.zr SIMD (SSE2/AVX2) -> hibrit satir+bloklama + cok cekirdek (clone/futex) -> gerekirse disk streaming icin cift tamponlu asenkron I/O
 - [TEMIZLIK] test_kaydir kalici olarak test_hepsi.sh icine eklendi (PASS=32 FAIL=0); MIT LICENSE dogrulandi/eklendi
+- [TEMIZLIK] test_kaydir kalici olarak test_hepsi.sh icine eklendi (PASS=32 FAIL=0); MIT LICENSE dogrulandi/eklendi
