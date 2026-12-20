@@ -1,15 +1,3 @@
-<p align="center">
-  <img src="assets/zera-logo.svg" width="96" alt="Zera Logo">
-</p>
-
-<h1 align="center">Zera</h1>
-
-<p align="center">
-  Sıfır dış bağımlılıkla doğrudan Linux x86-64 ELF64 üreten, kendi kendini derleyen (self-hosted) sistem programlama dili.
-</p>
-
----
-
 Zera, `.zr` kaynak dosyalarını C derleyicisi, Python veya harici bir assembler gerektirmeden doğrudan çalıştırılabilir **ELF64 (`ET_EXEC`)** ikililerine dönüştürür. Dilin çekirdeği; ham bit genişlikleri, açık bellek/işaretçi kontrolü, Türkçe anahtar kelimeler ve modüler erişim denetimi (`umumi`/`mahrem`) üzerine kuruludur.
 
 ## Öne Çıkan Özellikler
