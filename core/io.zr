@@ -1,6 +1,6 @@
 -- core/io.zr — dosya I/O, sistem() üzerinde, sıfır runtime
 
-kume Ac_Bayragi
+umumi kume Ac_Bayragi
     YALNIZCA_OKU = 0
     SADE_YAZ = 1
     YARAT = 64

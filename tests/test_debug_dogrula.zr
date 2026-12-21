@@ -1,0 +1,225 @@
+-- Kapsamli debug dogrulama: kotas (cmovcc), alias, isaretli/isaretsiz,
+-- tek kol / elmas, bool (IR_JZ/JNZ), spill baskisi, satic ve olu fonksiyonlar.
+
+fonk b64 olu_tekil(x: b64)
+    dondur x * 37 + 322420463
+son
+
+fonk b64 olu_a(x: b64)
+    eger x == 0
+        dondur 1
+    son
+    dondur olu_b(x - 1) + 7
+son
+
+fonk b64 olu_b(x: b64)
+    eger x == 0
+        dondur 2
+    son
+    dondur olu_a(x - 1) + 11
+son
+
+satic fonk b64 satic_maks(a: b64, b: b64)
+    r: b64 = a
+    eger i(b) > i(a)
+        r = b
+    son
+    dondur r
+son
+
+satic_yok fonk b64 kotas_tek_var(a: b64, b: b64, c: b64)
+    r: b64 = 100
+    eger i(a) < i(b)
+        r = c
+    son
+    dondur r
+son
+
+satic_yok fonk b64 kotas_tek_imm(a: b64)
+    r: b64 = a
+    eger a == 0
+        r = 77
+    son
+    dondur r
+son
+
+satic_yok fonk b64 kotas_elmas_var(a: b64, b: b64, x: b64, y: b64)
+    r: b64 = 0
+    eger i(a) < i(b)
+        r = x
+    yoksa
+        r = y
+    son
+    dondur r
+son
+
+satic_yok fonk b64 kotas_elmas_imm(x: b64)
+    r: b64 = 0
+    eger i(x) > 5
+        r = 11
+    yoksa
+        r = 22
+    son
+    dondur r
+son
+
+-- r == b ve r == cmp_s1 (alias)
+satic_yok fonk b64 kotas_alias_b(a: b64, b: b64)
+    eger i(a) < i(b)
+        a = b
+    yoksa
+        a = a
+    son
+    dondur a
+son
+
+-- r == a ve r == cmp_s2 (alias, ters polarite)
+satic_yok fonk b64 kotas_alias_a(a: b64, b: b64)
+    eger i(a) < i(b)
+        b = b
+    yoksa
+        b = a
+    son
+    dondur b
+son
+
+-- r == cmp_s1 ve r != a ve r != b
+satic_yok fonk b64 kotas_alias_cmp(a: b64, b: b64, x: b64, y: b64)
+    eger i(a) < i(b)
+        a = x
+    yoksa
+        a = y
+    son
+    dondur a
+son
+
+-- Isaretsiz karsilastirma (u < vs i <)
+satic_yok fonk b64 kotas_isaretsiz(a: b64, b: b64)
+    r: b64 = 2
+    eger u(a) < u(b)
+        r = 1
+    son
+    dondur r
+son
+
+-- Boolean / IR_JZ yolu
+satic_yok fonk b64 kotas_bool(fl: b64, x: b64, y: b64)
+    r: b64 = y
+    eger fl
+        r = x
+    son
+    dondur r
+son
+
+-- Spill baskisi altinda dongu ici kotas (maks/min/clamp/mutlak)
+satic_yok fonk b64 kotas_spill_dongu(n: b64)
+    a0: b64 = 1
+    a1: b64 = 3
+    a2: b64 = 5
+    a3: b64 = 7
+    a4: b64 = 9
+    a5: b64 = 11
+    a6: b64 = 13
+    a7: b64 = 15
+    a8: b64 = 17
+    a9: b64 = 19
+    top: b64 = 0
+    idx: b64 = 0
+    dongu
+        eger u(idx) >= u(n)
+            kir
+        son
+        d: b64 = (idx * 7) - 30
+        abs_d: b64 = d
+        eger i(d) < 0
+            abs_d = 0 - d
+        son
+        clp: b64 = abs_d
+        eger i(clp) > 20
+            clp = 20
+        son
+        a0 = a0 + clp
+        a1 = a1 + (abs_d @ 15)
+        a2 = a2 + satic_maks(a0, a1)
+        a3 = a3 + (a2 # idx)
+        a4 = a4 + (a3 @ 255)
+        a5 = a5 + clp
+        a6 = a6 + a4
+        a7 = a7 + a5
+        a8 = a8 + a6
+        a9 = a9 + a7
+        top = top + a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9
+        idx = idx + 1
+    son
+    dondur top
+son
+
+fonk b32 ana()
+    eger kotas_tek_var(1, 5, 42) != 42
+        dondur 1
+    son
+    eger kotas_tek_var(9, 5, 42) != 100
+        dondur 2
+    son
+    eger kotas_tek_imm(0) != 77
+        dondur 3
+    son
+    eger kotas_tek_imm(12) != 12
+        dondur 4
+    son
+    eger kotas_elmas_var(0 - 3, 2, 10, 20) != 10
+        dondur 5
+    son
+    eger kotas_elmas_var(5, 2, 10, 20) != 20
+        dondur 6
+    son
+    eger kotas_elmas_imm(8) != 11
+        dondur 7
+    son
+    eger kotas_elmas_imm(5) != 22
+        dondur 8
+    son
+    eger kotas_alias_b(3, 9) != 9
+        dondur 9
+    son
+    eger kotas_alias_b(9, 3) != 9
+        dondur 10
+    son
+    eger kotas_alias_a(3, 9) != 9
+        dondur 11
+    son
+    eger kotas_alias_a(9, 3) != 9
+        dondur 12
+    son
+    eger kotas_alias_cmp(2, 8, 55, 66) != 55
+        dondur 13
+    son
+    eger kotas_alias_cmp(8, 2, 55, 66) != 66
+        dondur 14
+    son
+    -- u(-1) > u(1) => kotas_isaretsiz(-1, 1) == 2
+    eger kotas_isaretsiz(0 - 1, 1) != 2
+        dondur 15
+    son
+    eger kotas_isaretsiz(1, 0 - 1) != 1
+        dondur 16
+    son
+    eger kotas_bool(1, 31, 41) != 31
+        dondur 17
+    son
+    eger kotas_bool(0, 31, 41) != 41
+        dondur 18
+    son
+    eger satic_maks(0 - 5, 4) != 4
+        dondur 19
+    son
+    eger satic_maks(10, 0 - 2) != 10
+        dondur 20
+    son
+    t1: b64 = kotas_spill_dongu(12)
+    t2: b64 = kotas_spill_dongu(12)
+    eger t1 != t2 veya t1 == 0
+        dondur 21
+    son
+    dondur 0
+son

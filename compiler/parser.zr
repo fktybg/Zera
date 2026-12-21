@@ -1303,7 +1303,6 @@ fonk *Dugum ust_duzey_coz(p: *Parser)
     sat: b32 = p.cur.satir
     d: *Dugum = bos
     erisim: b32 = 0
-    neg: b32 = 0
     k_bas: *Dugum = bos
     k_kuyruk: *Dugum = bos
     k_oge: *Dugum = bos
@@ -1419,8 +1418,26 @@ fonk *Dugum ust_duzey_coz(p: *Parser)
     son
 
     k_fonk = "fonk"
+    satic_mod: b64 = 0
+    k_satic = "satic"
+    k_satic_yok = "satic_yok"
+    eger p.cur.tur == lexer.Token_Turu.TANIMLAYICI ve kw_mi(p.nxt, k_fonk, k_fonk.uzunluk) == 1
+        eger metin_esit(p.cur, k_satic, k_satic.uzunluk) == 1
+            satic_mod = 1
+            ilerlet(p)
+        yoksa
+            eger metin_esit(p.cur, k_satic_yok, k_satic_yok.uzunluk) == 1
+                satic_mod = 2
+                ilerlet(p)
+            son
+        son
+    son
     eger kw_mi(p.cur, k_fonk, k_fonk.uzunluk) == 1
-        dondur fonk_coz(p, erisim)
+        fd_s: *Dugum = fonk_coz(p, erisim)
+        eger fd_s != bos
+            fd_s.deger = satic_mod
+        son
+        dondur fd_s
     son
 
     k_yapi = "yapi"
@@ -1436,6 +1453,9 @@ fonk *Dugum ust_duzey_coz(p: *Parser)
         ilerlet(p)
         ilerlet(p)
         d.sol = tip_coz(p)
+        eger p.hata != 0
+            dondur bos
+        son
         eger op1_mi(p.cur, '=') == 1
             ilerlet(p)
             d.sag = ifade_coz(p)

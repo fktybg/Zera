@@ -7,6 +7,7 @@ ekle "compiler/lexer"
 ekle "compiler/parser"
 ekle "compiler/enc"
 ekle "compiler/elf"
+ekle "compiler/ir"
 
 kume Cg_Tip
     TIP_BN = 1
@@ -149,7 +150,15 @@ yapi FonkBilgi
     params: *ParamBilgi
     param_say: b64
     text_off: b64
+    satic_mod: b8
+    ir_func: *ir.IrFunc
     sonraki: *FonkBilgi
+son
+
+yapi IrAdrKayit
+    ad_ptr: *b8
+    ad_uz: b64
+    sonraki: *IrAdrKayit
 son
 
 yapi Yerel
@@ -163,6 +172,9 @@ yapi Yerel
     str_var: b8
     str_uz: b64
     ro_var: b8
+    ir_stack: b8
+    ir_vreg: b32
+    ir_slot: b64
     sonraki: *Yerel
 son
 
@@ -223,6 +235,11 @@ umumi yapi Codegen
     son_str_uz: b64
     son_ro: b8
     debug_mod: b8
+    ir_mod: b8
+    ir_opt: b8
+    irf: *ir.IrFunc
+    ir_adr_adlar: *IrAdrKayit
+    ir_son_vreg: b32
     hata: b32
     hata_satir: b32
     hata_mesaj: *b8
@@ -1635,6 +1652,8 @@ fonk b32 pass1_envanter(cg: *Codegen)
                 fb2.params = bos
                 fb2.param_say = 0
                 fb2.text_off = 0
+                fb2.satic_mod = b8(oge.deger)
+                fb2.ir_func = bos
                 p_bas: *ParamBilgi = bos
                 p_son: *ParamBilgi = bos
                 pd: *parser.Dugum = oge.sag
@@ -1751,6 +1770,9 @@ fonk *Yerel yerel_ekle(cg: *Codegen, ad_ptr: *b8, ad_uz: b64, off: b64, tur: b8,
     y.str_var = 0
     y.str_uz = 0
     y.ro_var = 0
+    y.ir_stack = 0
+    y.ir_vreg = 0
+    y.ir_slot = 0
     y.sonraki = cg.yereller
     cg.yereller = y
     dondur y
@@ -3412,6 +3434,1762 @@ son
 
 -- ---------------- Fonksiyon uretimi (Ders #5: govde-once) ----------------
 
+-- ---------------- Linear Scan IR Uretimi (-ir) ----------------
+
+fonk b32 ir_adr_var_mi(cg: *Codegen, ad_ptr: *b8, ad_uz: b64)
+    ak: *IrAdrKayit = cg.ir_adr_adlar
+    dongu
+        eger ak == bos
+            kir
+        son
+        eger str_esit(ak.ad_ptr, ak.ad_uz, ad_ptr, ad_uz) == 1
+            dondur 1
+        son
+        ak = ak.sonraki
+    son
+    dondur 0
+son
+
+fonk b32 ir_adr_ekle(cg: *Codegen, ad_ptr: *b8, ad_uz: b64)
+    eger ir_adr_var_mi(cg, ad_ptr, ad_uz) == 1
+        dondur 0
+    son
+    ak: *IrAdrKayit = yeni IrAdrKayit
+    ak.ad_ptr = ad_ptr
+    ak.ad_uz = ad_uz
+    ak.sonraki = cg.ir_adr_adlar
+    cg.ir_adr_adlar = ak
+    dondur 0
+son
+
+fonk b32 ir_adres_tara(cg: *Codegen, d: *parser.Dugum)
+    eger d == bos
+        dondur 0
+    son
+    k_adr = "adres"
+    eger d.tur == parser.Dugum_Turu.DUGUM_CAGRI ve d.sol != bos ve d.sol.tur == parser.Dugum_Turu.DUGUM_DEG
+        eger str_esit(d.sol.metin_ptr, d.sol.metin_uz, k_adr, k_adr.uzunluk) == 1
+            eger d.ek != bos ve d.ek.tur == parser.Dugum_Turu.DUGUM_DEG
+                ir_adr_ekle(cg, d.ek.metin_ptr, d.ek.metin_uz)
+            son
+        son
+    son
+    ir_adres_tara(cg, d.sol)
+    ir_adres_tara(cg, d.sag)
+    ir_adres_tara(cg, d.ek)
+    ir_adres_tara(cg, d.sonraki)
+    dondur 0
+son
+
+fonk b32 ir_mask_bn(f: *ir.IrFunc, v: b32, bayt: b64)
+    eger u(bayt) >= 8 veya bayt == 0
+        dondur v
+    son
+    mv: b32 = ir.ir_vreg_yeni(f)
+    ir.ir_emit_un(f, ir.IrOp.IR_ZEXT, mv, v, b8(bayt))
+    dondur mv
+son
+
+fonk b32 ir_adres_yukle_yerel(cg: *Codegen, y: *Yerel)
+    f: *ir.IrFunc = cg.irf
+    dv: b32 = ir.ir_vreg_yeni(f)
+    ir.ir_emit_lea_stack(f, dv, y.ir_slot)
+    dondur dv
+son
+
+fonk b32 ir_deger_yukle_yerel(cg: *Codegen, y: *Yerel)
+    f: *ir.IrFunc = cg.irf
+    eger y.tur == Cg_Tip.TIP_YAPI
+        dondur ir_adres_yukle_yerel(cg, y)
+    son
+    eger y.ir_stack == 1
+        dv: b32 = ir.ir_vreg_yeni(f)
+        ir.ir_emit_load_stack(f, dv, y.ir_slot, 8)
+        dondur dv
+    son
+    dondur y.ir_vreg
+son
+
+fonk b32 ir_yerel_yaz(cg: *Codegen, y: *Yerel, val: b32)
+    f: *ir.IrFunc = cg.irf
+    mv: b32 = val
+    eger y.tur == Cg_Tip.TIP_BN
+        mv = ir_mask_bn(f, val, y.bayt)
+    son
+    eger y.ir_stack == 1
+        ir.ir_emit_store_stack(f, y.ir_slot, mv, 8)
+    yoksa
+        ir.ir_emit_mov(f, y.ir_vreg, mv)
+    son
+    dondur 0
+son
+
+fonk b32 ir_lvalue_adres(cg: *Codegen, d: *parser.Dugum, out_bayt: *b64)
+    f: *ir.IrFunc = cg.irf
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_DEG
+        y: *Yerel = yerel_bul(cg, d.metin_ptr, d.metin_uz)
+        eger y != bos
+            cg.ir_son_vreg = ir_adres_yukle_yerel(cg, y)
+            out_bayt.b64 = 8
+            dondur 1
+        son
+        gl: *GlobalBilgi = global_bul(cg, cg.aktif_mod, d.metin_ptr, d.metin_uz)
+        eger gl != bos
+            dv: b32 = ir.ir_vreg_yeni(f)
+            ir.ir_emit_lea_rel(f, dv, Fix_Turu.FIX_DATA, 0, gl.data_off)
+            cg.ir_son_vreg = dv
+            eger gl.tur == Cg_Tip.TIP_BN
+                out_bayt.b64 = gl.bayt
+            yoksa
+                out_bayt.b64 = 8
+            son
+            dondur 1
+        son
+        m_lv = "atama hedefi tanimsiz"
+        hata_ver(cg, d.satir, m_lv, m_lv.uzunluk)
+        dondur 0
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_PTR_OKU
+        eger ir_ifade(cg, d.sol) == 0
+            dondur 0
+        son
+        eger cg.debug_mod == 1 ve cg.son_ro == 1
+            m_ro1 = "salt okunur (.rodata) alana yazilamaz"
+            hata_ver(cg, d.satir, m_ro1, m_ro1.uzunluk)
+            dondur 0
+        son
+        bw: b64 = bn_bayt(d.metin_ptr, d.metin_uz)
+        eger bw == 0
+            m_b = "gecersiz pointer genisligi"
+            hata_ver(cg, d.satir, m_b, m_b.uzunluk)
+            dondur 0
+        son
+        out_bayt.b64 = bw
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_ALAN
+        eger d.sol.tur == parser.Dugum_Turu.DUGUM_DEG
+            md: *Modul = modul_bul(cg, d.sol.metin_ptr, d.sol.metin_uz)
+            eger md != bos ve yerel_bul(cg, d.sol.metin_ptr, d.sol.metin_uz) == bos
+                gl2: *GlobalBilgi = global_bul(cg, md, d.metin_ptr, d.metin_uz)
+                eger gl2 == bos
+                    mg = "modul globali bulunamadi"
+                    hata_ver(cg, d.satir, mg, mg.uzunluk)
+                    dondur 0
+                son
+                eger md != cg.aktif_mod ve gl2.erisim == 0
+                    mgm = "mahrem globale erisilemez"
+                    hata_ver(cg, d.satir, mgm, mgm.uzunluk)
+                    dondur 0
+                son
+                dv2: b32 = ir.ir_vreg_yeni(f)
+                ir.ir_emit_lea_rel(f, dv2, Fix_Turu.FIX_DATA, 0, gl2.data_off)
+                cg.ir_son_vreg = dv2
+                eger gl2.tur == Cg_Tip.TIP_BN
+                    out_bayt.b64 = gl2.bayt
+                yoksa
+                    out_bayt.b64 = 8
+                son
+                dondur 1
+            son
+        son
+        eger ir_ifade(cg, d.sol) == 0
+            dondur 0
+        son
+        base_v: b32 = cg.ir_son_vreg
+        eger cg.son_tur != Cg_Tip.TIP_YAPI ve cg.son_tur != Cg_Tip.TIP_PTR_YAPI
+            my = "alan atamasi yapi pointeri gerektirir"
+            hata_ver(cg, d.satir, my, my.uzunluk)
+            dondur 0
+        son
+        ab: *AlanBilgi = alan_bul(cg.son_yapi, d.metin_ptr, d.metin_uz)
+        eger ab == bos
+            ma = "yapi alani bulunamadi"
+            hata_ver(cg, d.satir, ma, ma.uzunluk)
+            dondur 0
+        son
+        eger u(ab.off) > 0
+            av: b32 = ir.ir_vreg_yeni(f)
+            ir.ir_emit_bini(f, ir.IrOp.IR_ADDI, av, base_v, ab.off)
+            cg.ir_son_vreg = av
+        yoksa
+            cg.ir_son_vreg = base_v
+        son
+        eger ab.tur == Cg_Tip.TIP_BN
+            out_bayt.b64 = ab.bayt
+        yoksa
+            out_bayt.b64 = 8
+        son
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_INDEKS
+        eger ir_ifade(cg, d.sol) == 0
+            dondur 0
+        son
+        base_v2: b32 = cg.ir_son_vreg
+        eger cg.debug_mod == 1 ve cg.son_ro == 1
+            m_ro2 = "salt okunur (.rodata) alana yazilamaz"
+            hata_ver(cg, d.satir, m_ro2, m_ro2.uzunluk)
+            dondur 0
+        son
+        eb: b64 = 1
+        eger cg.son_tur == Cg_Tip.TIP_PTR_BN
+            eb = cg.son_bayt
+        yoksa
+            eger cg.son_tur == Cg_Tip.TIP_PTR_YAPI ve cg.son_yapi != bos
+                eb = cg.son_yapi.boyut
+            yoksa
+                mi = "indeksleme pointer gerektirir"
+                hata_ver(cg, d.satir, mi, mi.uzunluk)
+                dondur 0
+            son
+        son
+        eger ir_ifade(cg, d.sag) == 0
+            dondur 0
+        son
+        idx_v: b32 = cg.ir_son_vreg
+        off_v: b32 = idx_v
+        eger u(eb) > 1
+            off_v = ir.ir_vreg_yeni(f)
+            ir.ir_emit_bini(f, ir.IrOp.IR_MULI, off_v, idx_v, eb)
+        son
+        adr_v: b32 = ir.ir_vreg_yeni(f)
+        ir.ir_emit_bin(f, ir.IrOp.IR_ADD, adr_v, base_v2, off_v)
+        cg.ir_son_vreg = adr_v
+        out_bayt.b64 = eb
+        dondur 1
+    son
+
+    m_h = "gecersiz atama hedefi"
+    hata_ver(cg, d.satir, m_h, m_h.uzunluk)
+    dondur 0
+son
+
+fonk b32 ir_adres_uret(cg: *Codegen, d: *parser.Dugum)
+    f: *ir.IrFunc = cg.irf
+    arg: *parser.Dugum = d.ek
+    eger arg == bos veya arg.sonraki != bos
+        m = "adres() tam 1 parametre alir"
+        hata_ver(cg, d.satir, m, m.uzunluk)
+        dondur 0
+    son
+
+    eger arg.tur == parser.Dugum_Turu.DUGUM_DEG
+        y: *Yerel = yerel_bul(cg, arg.metin_ptr, arg.metin_uz)
+        eger y != bos
+            cg.ir_son_vreg = ir_adres_yukle_yerel(cg, y)
+            eger y.tur == Cg_Tip.TIP_YAPI
+                tip_son_ayarla(cg, Cg_Tip.TIP_PTR_YAPI, 8, y.yapi_ptr)
+            yoksa
+                tip_son_ayarla(cg, Cg_Tip.TIP_PTR_BN, y.bayt, bos)
+            son
+            dondur 1
+        son
+        fn: *FonkBilgi = fonk_bul(cg, cg.aktif_mod, arg.metin_ptr, arg.metin_uz)
+        eger fn != bos
+            dv: b32 = ir.ir_vreg_yeni(f)
+            ir.ir_emit_lea_rel(f, dv, Fix_Turu.FIX_FN_ADDR, b64(fn), 0)
+            cg.ir_son_vreg = dv
+            tip_son_ayarla(cg, Cg_Tip.TIP_FONK_PTR, 8, bos)
+            dondur 1
+        son
+        gl: *GlobalBilgi = global_bul(cg, cg.aktif_mod, arg.metin_ptr, arg.metin_uz)
+        eger gl != bos
+            dv2: b32 = ir.ir_vreg_yeni(f)
+            ir.ir_emit_lea_rel(f, dv2, Fix_Turu.FIX_DATA, 0, gl.data_off)
+            cg.ir_son_vreg = dv2
+            eger gl.tur == Cg_Tip.TIP_YAPI
+                tip_son_ayarla(cg, Cg_Tip.TIP_PTR_YAPI, 8, gl.yapi_ptr)
+            yoksa
+                tip_son_ayarla(cg, Cg_Tip.TIP_PTR_BN, gl.bayt, bos)
+            son
+            dondur 1
+        son
+        m2 = "adres() hedefi bulunamadi"
+        hata_ver(cg, d.satir, m2, m2.uzunluk)
+        dondur 0
+    son
+
+    eger arg.tur == parser.Dugum_Turu.DUGUM_ALAN ve arg.sol.tur == parser.Dugum_Turu.DUGUM_DEG
+        md: *Modul = modul_bul(cg, arg.sol.metin_ptr, arg.sol.metin_uz)
+        eger md != bos ve yerel_bul(cg, arg.sol.metin_ptr, arg.sol.metin_uz) == bos
+            fn2: *FonkBilgi = fonk_bul(cg, md, arg.metin_ptr, arg.metin_uz)
+            eger fn2 != bos
+                eger md != cg.aktif_mod ve fn2.erisim == 0
+                    mfnm = "mahrem fonksiyona erisilemez"
+                    hata_ver(cg, d.satir, mfnm, mfnm.uzunluk)
+                    dondur 0
+                son
+                dv3: b32 = ir.ir_vreg_yeni(f)
+                ir.ir_emit_lea_rel(f, dv3, Fix_Turu.FIX_FN_ADDR, b64(fn2), 0)
+                cg.ir_son_vreg = dv3
+                tip_son_ayarla(cg, Cg_Tip.TIP_FONK_PTR, 8, bos)
+                dondur 1
+            son
+        son
+    son
+
+    ab: b64 = 8
+    eger ir_lvalue_adres(cg, arg, adres(ab)) == 0
+        dondur 0
+    son
+    tip_son_ayarla(cg, Cg_Tip.TIP_PTR_BN, ab, bos)
+    dondur 1
+son
+
+fonk b32 ir_boyut_hiza_uret(cg: *Codegen, d: *parser.Dugum, hiza_mi: b32)
+    arg: *parser.Dugum = d.ek
+    eger arg == bos veya arg.sonraki != bos
+        m = "boyut/hiza tam 1 parametre alir"
+        hata_ver(cg, d.satir, m, m.uzunluk)
+        dondur 0
+    son
+    val: b64 = 0
+    eger arg.tur == parser.Dugum_Turu.DUGUM_TIP_LIT
+        tt: b8 = 0
+        tb: b64 = 0
+        ty: b64 = 0
+        eger tip_dugum_coz(cg, arg.sol, adres(tt), adres(tb), adres(ty)) == 0
+            dondur 0
+        son
+        eger tt == Cg_Tip.TIP_BN
+            val = tb
+        yoksa
+            val = 8
+        son
+    yoksa
+        yp: *YapiBilgi = bos
+        eger arg.tur == parser.Dugum_Turu.DUGUM_DEG
+            yp = yapi_bul(cg, bos, 0, arg.metin_ptr, arg.metin_uz)
+        yoksa
+            eger arg.tur == parser.Dugum_Turu.DUGUM_ALAN ve arg.sol.tur == parser.Dugum_Turu.DUGUM_DEG
+                yp = yapi_bul(cg, arg.sol.metin_ptr, arg.sol.metin_uz, arg.metin_ptr, arg.metin_uz)
+            son
+        son
+        eger yp == bos
+            m2 = "boyut/hiza icin gecersiz tip"
+            hata_ver(cg, d.satir, m2, m2.uzunluk)
+            dondur 0
+        son
+        eger yp.mod != cg.aktif_mod ve yp.erisim == 0
+            m2m = "mahrem yapiya erisilemez"
+            hata_ver(cg, d.satir, m2m, m2m.uzunluk)
+            dondur 0
+        son
+        eger hiza_mi == 1
+            val = yp.hiza
+        yoksa
+            val = yp.boyut
+        son
+    son
+    dv: b32 = ir.ir_vreg_yeni(cg.irf)
+    ir.ir_emit_movi(cg.irf, dv, val)
+    cg.ir_son_vreg = dv
+    tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+    dondur 1
+son
+
+fonk b32 ir_be_bc_uret(cg: *Codegen, d: *parser.Dugum, cikar_mi: b32)
+    a0: *parser.Dugum = d.ek
+    eger a0 == bos veya a0.sonraki == bos veya a0.sonraki.sonraki != bos
+        m = "be/bc tam 2 parametre alir"
+        hata_ver(cg, d.satir, m, m.uzunluk)
+        dondur 0
+    son
+    eger ir_ifade(cg, a0) == 0
+        dondur 0
+    son
+    v1: b32 = cg.ir_son_vreg
+    pt: b8 = cg.son_tur
+    pb: b64 = cg.son_bayt
+    py: *YapiBilgi = cg.son_yapi
+    pro: b8 = cg.son_ro
+    eger pt == Cg_Tip.TIP_FONK_PTR
+        mf = "fonksiyon pointeri uzerinde bayt aritmetigi yapilamaz"
+        hata_ver(cg, d.satir, mf, mf.uzunluk)
+        dondur 0
+    son
+    eger ir_ifade(cg, a0.sonraki) == 0
+        dondur 0
+    son
+    v2: b32 = cg.ir_son_vreg
+    dv: b32 = ir.ir_vreg_yeni(cg.irf)
+    eger cikar_mi == 1
+        ir.ir_emit_bin(cg.irf, ir.IrOp.IR_SUB, dv, v1, v2)
+    yoksa
+        ir.ir_emit_bin(cg.irf, ir.IrOp.IR_ADD, dv, v1, v2)
+    son
+    cg.ir_son_vreg = dv
+    tip_son_ayarla(cg, pt, pb, py)
+    cg.son_ro = pro
+    dondur 1
+son
+
+fonk b32 ir_sistem_uret(cg: *Codegen, d: *parser.Dugum)
+    f: *ir.IrFunc = cg.irf
+    args: *b32 = yeni b32[8]
+    say: b64 = 0
+    a: *parser.Dugum = d.ek
+    dongu
+        eger a == bos
+            kir
+        son
+        eger u(say) >= 7
+            birak args
+            ms = "sistem() 1-7 arguman alir"
+            hata_ver(cg, d.satir, ms, ms.uzunluk)
+            dondur 0
+        son
+        eger ir_ifade(cg, a) == 0
+            birak args
+            dondur 0
+        son
+        args[say] = cg.ir_son_vreg
+        say = say + 1
+        a = a.sonraki
+    son
+    eger say == 0
+        birak args
+        ms2 = "sistem() 1-7 arguman alir"
+        hata_ver(cg, d.satir, ms2, ms2.uzunluk)
+        dondur 0
+    son
+    ai: b64 = 0
+    dongu
+        eger u(ai) >= u(say)
+            kir
+        son
+        ir.ir_emit_arg(f, b8(ai), args[ai])
+        ai = ai + 1
+    son
+    birak args
+    dv: b32 = ir.ir_vreg_yeni(f)
+    ir.ir_emit_syscall(f, dv, say)
+    cg.ir_son_vreg = dv
+    tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+    dondur 1
+son
+
+fonk b32 ir_cagri_ic(cg: *Codegen, d: *parser.Dugum, coklu_mi: b32, out_t2: *b8, out_b2: *b64, out_y2: *b64, out_v2: *b32)
+    f: *ir.IrFunc = cg.irf
+    sol: *parser.Dugum = d.sol
+
+    eger sol.tur == parser.Dugum_Turu.DUGUM_DEG ve yerel_bul(cg, sol.metin_ptr, sol.metin_uz) == bos
+        m_ci = "bu cagri cift donus vermez"
+        k_adres = "adres"
+        eger str_esit(sol.metin_ptr, sol.metin_uz, k_adres, k_adres.uzunluk) == 1
+            eger coklu_mi == 1
+                hata_ver(cg, d.satir, m_ci, m_ci.uzunluk)
+                dondur 0
+            son
+            dondur ir_adres_uret(cg, d)
+        son
+        k_boyut = "boyut"
+        eger str_esit(sol.metin_ptr, sol.metin_uz, k_boyut, k_boyut.uzunluk) == 1
+            eger coklu_mi == 1
+                hata_ver(cg, d.satir, m_ci, m_ci.uzunluk)
+                dondur 0
+            son
+            dondur ir_boyut_hiza_uret(cg, d, 0)
+        son
+        k_hiza = "hiza"
+        eger str_esit(sol.metin_ptr, sol.metin_uz, k_hiza, k_hiza.uzunluk) == 1
+            eger coklu_mi == 1
+                hata_ver(cg, d.satir, m_ci, m_ci.uzunluk)
+                dondur 0
+            son
+            dondur ir_boyut_hiza_uret(cg, d, 1)
+        son
+        k_be = "be"
+        eger str_esit(sol.metin_ptr, sol.metin_uz, k_be, k_be.uzunluk) == 1
+            eger coklu_mi == 1
+                hata_ver(cg, d.satir, m_ci, m_ci.uzunluk)
+                dondur 0
+            son
+            dondur ir_be_bc_uret(cg, d, 0)
+        son
+        k_bc = "bc"
+        eger str_esit(sol.metin_ptr, sol.metin_uz, k_bc, k_bc.uzunluk) == 1
+            eger coklu_mi == 1
+                hata_ver(cg, d.satir, m_ci, m_ci.uzunluk)
+                dondur 0
+            son
+            dondur ir_be_bc_uret(cg, d, 1)
+        son
+        k_sis = "sistem"
+        eger str_esit(sol.metin_ptr, sol.metin_uz, k_sis, k_sis.uzunluk) == 1
+            eger coklu_mi == 1
+                hata_ver(cg, d.satir, m_ci, m_ci.uzunluk)
+                dondur 0
+            son
+            dondur ir_sistem_uret(cg, d)
+        son
+    son
+
+    hedef_fn: *FonkBilgi = bos
+    fn_vreg: b32 = 0
+    dolayli_mi: b32 = 0
+
+    eger sol.tur == parser.Dugum_Turu.DUGUM_DEG
+        y: *Yerel = yerel_bul(cg, sol.metin_ptr, sol.metin_uz)
+        eger y != bos
+            fn_vreg = ir_deger_yukle_yerel(cg, y)
+            dolayli_mi = 1
+        yoksa
+            hedef_fn = fonk_bul(cg, cg.aktif_mod, sol.metin_ptr, sol.metin_uz)
+            eger hedef_fn == bos
+                mf = "fonksiyon bulunamadi"
+                hata_ver(cg, d.satir, mf, mf.uzunluk)
+                dondur 0
+            son
+        son
+    yoksa
+        eger sol.tur == parser.Dugum_Turu.DUGUM_ALAN ve sol.sol.tur == parser.Dugum_Turu.DUGUM_DEG
+            md: *Modul = modul_bul(cg, sol.sol.metin_ptr, sol.sol.metin_uz)
+            eger md != bos ve yerel_bul(cg, sol.sol.metin_ptr, sol.sol.metin_uz) == bos
+                hedef_fn = fonk_bul(cg, md, sol.metin_ptr, sol.metin_uz)
+                eger hedef_fn == bos
+                    mf2 = "modul fonksiyonu bulunamadi"
+                    hata_ver(cg, d.satir, mf2, mf2.uzunluk)
+                    dondur 0
+                son
+                eger md != cg.aktif_mod ve hedef_fn.erisim == 0
+                    mf2m = "mahrem fonksiyona erisilemez"
+                    hata_ver(cg, d.satir, mf2m, mf2m.uzunluk)
+                    dondur 0
+                son
+            yoksa
+                eger ir_ifade(cg, sol) == 0
+                    dondur 0
+                son
+                fn_vreg = cg.ir_son_vreg
+                dolayli_mi = 1
+            son
+        yoksa
+            eger ir_ifade(cg, sol) == 0
+                dondur 0
+            son
+            fn_vreg = cg.ir_son_vreg
+            dolayli_mi = 1
+        son
+    son
+
+    eger dolayli_mi == 0 ve hedef_fn.mod != cg.aktif_mod
+        eger hedef_fn.ret_yapi != bos ve hedef_fn.ret_yapi.mod != cg.aktif_mod ve hedef_fn.ret_yapi.erisim == 0
+            mmr1 = "mahrem donus tipine erisilemez"
+            hata_ver(cg, d.satir, mmr1, mmr1.uzunluk)
+            dondur 0
+        son
+        eger hedef_fn.ret2_var == 1 ve hedef_fn.ret2_yapi != bos ve hedef_fn.ret2_yapi.mod != cg.aktif_mod ve hedef_fn.ret2_yapi.erisim == 0
+            mmr2 = "mahrem donus tipine erisilemez"
+            hata_ver(cg, d.satir, mmr2, mmr2.uzunluk)
+            dondur 0
+        son
+    son
+
+    eger coklu_mi == 1
+        eger dolayli_mi == 1
+            m_dl = "fonksiyon isaretcisi cift donus v1'de desteklenmez"
+            hata_ver(cg, d.satir, m_dl, m_dl.uzunluk)
+            dondur 0
+        son
+        eger hedef_fn.ret2_var == 0
+            m_tk = "fonksiyon tek deger donduruyor"
+            hata_ver(cg, d.satir, m_tk, m_tk.uzunluk)
+            dondur 0
+        son
+    yoksa
+        eger dolayli_mi == 0 ve hedef_fn.ret2_var == 1
+            m_ck = "cift donuslu fonksiyon iki hedefe atanmali"
+            hata_ver(cg, d.satir, m_ck, m_ck.uzunluk)
+            dondur 0
+        son
+    son
+
+    say: b64 = 0
+    ag: *parser.Dugum = d.ek
+    dongu
+        eger ag == bos
+            kir
+        son
+        say = say + 1
+        ag = ag.sonraki
+    son
+
+    eger dolayli_mi == 0 ve say != hedef_fn.param_say
+        mp = "fonksiyon parametre sayisi uyusmuyor"
+        hata_ver(cg, d.satir, mp, mp.uzunluk)
+        dondur 0
+    son
+    eger u(say) > 16
+        mp16 = "en fazla 16 arguman desteklenir"
+        hata_ver(cg, d.satir, mp16, mp16.uzunluk)
+        dondur 0
+    son
+
+    args: *b32 = yeni b32[16]
+    ri: b64 = 0
+    dongu
+        eger u(ri) >= u(say)
+            kir
+        son
+        ra: *parser.Dugum = arg_al(d.ek, ri)
+        eger ir_ifade(cg, ra) == 0
+            birak args
+            dondur 0
+        son
+        args[ri] = cg.ir_son_vreg
+        ri = ri + 1
+    son
+
+    ai: b64 = 0
+    dongu
+        eger u(ai) >= u(say)
+            kir
+        son
+        ir.ir_emit_arg(f, b8(ai), args[ai])
+        ai = ai + 1
+    son
+    birak args
+
+    dv1: b32 = ir.ir_vreg_yeni(f)
+    dv2: b32 = 0
+    dual_b: b8 = 1
+    eger coklu_mi == 1
+        dv2 = ir.ir_vreg_yeni(f)
+        dual_b = 2
+    son
+    ir.ir_emit_call(f, dv1, dv2, b64(hedef_fn), fn_vreg, say, dual_b)
+    cg.ir_son_vreg = dv1
+
+    eger dolayli_mi == 0
+        tip_son_ayarla(cg, hedef_fn.ret_tur, hedef_fn.ret_bayt, hedef_fn.ret_yapi)
+        eger coklu_mi == 1
+            out_t2.b8 = hedef_fn.ret2_tur
+            out_b2.b64 = hedef_fn.ret2_bayt
+            out_y2.b64 = b64(hedef_fn.ret2_yapi)
+            out_v2.b32 = dv2
+        son
+    yoksa
+        tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+    son
+    dondur 1
+son
+
+fonk b32 ir_ikili(cg: *Codegen, d: *parser.Dugum)
+    f: *ir.IrFunc = cg.irf
+    op: *b8 = d.metin_ptr
+    op_uz: b64 = d.metin_uz
+
+    k_ve = "ve"
+    eger str_esit(op, op_uz, k_ve, k_ve.uzunluk) == 1
+        lf: b64 = ir.ir_etiket_yeni(f)
+        le: b64 = ir.ir_etiket_yeni(f)
+        rv: b32 = ir.ir_vreg_yeni(f)
+        eger ir_ifade(cg, d.sol) == 0
+            dondur 0
+        son
+        ir.ir_emit_jcond(f, ir.IrOp.IR_JZ, cg.ir_son_vreg, lf)
+        eger ir_ifade(cg, d.sag) == 0
+            dondur 0
+        son
+        ir.ir_emit_jcond(f, ir.IrOp.IR_JZ, cg.ir_son_vreg, lf)
+        ir.ir_emit_movi(f, rv, 1)
+        ir.ir_emit_jmp(f, le)
+        ir.ir_emit_label(f, lf)
+        ir.ir_emit_movi(f, rv, 0)
+        ir.ir_emit_label(f, le)
+        cg.ir_son_vreg = rv
+        tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+        dondur 1
+    son
+
+    k_veya = "veya"
+    eger str_esit(op, op_uz, k_veya, k_veya.uzunluk) == 1
+        lt: b64 = ir.ir_etiket_yeni(f)
+        le2: b64 = ir.ir_etiket_yeni(f)
+        rv2: b32 = ir.ir_vreg_yeni(f)
+        eger ir_ifade(cg, d.sol) == 0
+            dondur 0
+        son
+        ir.ir_emit_jcond(f, ir.IrOp.IR_JNZ, cg.ir_son_vreg, lt)
+        eger ir_ifade(cg, d.sag) == 0
+            dondur 0
+        son
+        ir.ir_emit_jcond(f, ir.IrOp.IR_JNZ, cg.ir_son_vreg, lt)
+        ir.ir_emit_movi(f, rv2, 0)
+        ir.ir_emit_jmp(f, le2)
+        ir.ir_emit_label(f, lt)
+        ir.ir_emit_movi(f, rv2, 1)
+        ir.ir_emit_label(f, le2)
+        cg.ir_son_vreg = rv2
+        tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+        dondur 1
+    son
+
+    eger ir_ifade(cg, d.sol) == 0
+        dondur 0
+    son
+    v1: b32 = cg.ir_son_vreg
+    sl_t: b8 = cg.son_tur
+    sl_s: b8 = cg.son_isaret
+
+    eger ir_ifade(cg, d.sag) == 0
+        dondur 0
+    son
+    v2: b32 = cg.ir_son_vreg
+    sr_t: b8 = cg.son_tur
+    sr_s: b8 = cg.son_isaret
+
+    sol_ptr: b32 = 0
+    sag_ptr: b32 = 0
+    eger sl_t == Cg_Tip.TIP_PTR_BN veya sl_t == Cg_Tip.TIP_PTR_YAPI veya sl_t == Cg_Tip.TIP_FONK_PTR
+        sol_ptr = 1
+    son
+    eger sr_t == Cg_Tip.TIP_PTR_BN veya sr_t == Cg_Tip.TIP_PTR_YAPI veya sr_t == Cg_Tip.TIP_FONK_PTR
+        sag_ptr = 1
+    son
+    isaretli: b32 = 0
+    eger sl_s == 1 veya sr_s == 1
+        isaretli = 1
+    son
+
+    dv: b32 = ir.ir_vreg_yeni(f)
+
+    eger op_uz == 1
+        ch: b8 = op[0]
+        eger ch == '+'
+            eger sol_ptr == 1 veya sag_ptr == 1
+                mp = "pointer uzerinde '+' kullanilmaz; be(p, n) kullanin"
+                hata_ver(cg, d.satir, mp, mp.uzunluk)
+                dondur 0
+            son
+            ir.ir_emit_bin(f, ir.IrOp.IR_ADD, dv, v1, v2)
+            cg.ir_son_vreg = dv
+            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+            dondur 1
+        son
+        eger ch == '-'
+            eger sol_ptr == 1 ve sag_ptr == 1
+                ir.ir_emit_bin(f, ir.IrOp.IR_SUB, dv, v1, v2)
+                cg.ir_son_vreg = dv
+                tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+                dondur 1
+            son
+            eger sol_ptr == 1 veya sag_ptr == 1
+                mp2 = "pointer uzerinde '-' kullanilmaz; bc(p, n) veya p - q kullanin"
+                hata_ver(cg, d.satir, mp2, mp2.uzunluk)
+                dondur 0
+            son
+            ir.ir_emit_bin(f, ir.IrOp.IR_SUB, dv, v1, v2)
+            cg.ir_son_vreg = dv
+            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+            dondur 1
+        son
+        eger ch == '*'
+            ir.ir_emit_bin(f, ir.IrOp.IR_MUL, dv, v1, v2)
+            cg.ir_son_vreg = dv
+            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+            dondur 1
+        son
+        eger ch == '/'
+            eger isaretli == 1
+                ir.ir_emit_bin(f, ir.IrOp.IR_SDIV, dv, v1, v2)
+            yoksa
+                ir.ir_emit_bin(f, ir.IrOp.IR_UDIV, dv, v1, v2)
+            son
+            cg.ir_son_vreg = dv
+            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+            dondur 1
+        son
+        eger ch == ';'
+            eger isaretli == 1
+                ir.ir_emit_bin(f, ir.IrOp.IR_SMOD, dv, v1, v2)
+            yoksa
+                ir.ir_emit_bin(f, ir.IrOp.IR_UMOD, dv, v1, v2)
+            son
+            cg.ir_son_vreg = dv
+            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+            dondur 1
+        son
+        eger ch == '@'
+            ir.ir_emit_bin(f, ir.IrOp.IR_AND, dv, v1, v2)
+            cg.ir_son_vreg = dv
+            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+            dondur 1
+        son
+        eger ch == '\\'
+            ir.ir_emit_bin(f, ir.IrOp.IR_OR, dv, v1, v2)
+            cg.ir_son_vreg = dv
+            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+            dondur 1
+        son
+        eger ch == '#'
+            ir.ir_emit_bin(f, ir.IrOp.IR_XOR, dv, v1, v2)
+            cg.ir_son_vreg = dv
+            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+            dondur 1
+        son
+        eger ch == '<' veya ch == '>'
+            opc: b8 = 146
+            eger ch == '<'
+                eger isaretli == 1
+                    opc = 156
+                yoksa
+                    opc = 146
+                son
+            yoksa
+                eger isaretli == 1
+                    opc = 159
+                yoksa
+                    opc = 151
+                son
+            son
+            ir.ir_emit_cmp_set(f, dv, v1, v2, opc)
+            cg.ir_son_vreg = dv
+            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+            dondur 1
+        son
+    son
+
+    eger op_uz == 2
+        c1: b8 = op[0]
+        c2: b8 = op[1]
+        eger c1 == '/' ve c2 == '/'
+            ir.ir_emit_bin(f, ir.IrOp.IR_SHL, dv, v1, v2)
+            cg.ir_son_vreg = dv
+            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+            dondur 1
+        son
+        eger c1 == '\\' ve c2 == '\\'
+            eger isaretli == 1
+                ir.ir_emit_bin(f, ir.IrOp.IR_SAR, dv, v1, v2)
+            yoksa
+                ir.ir_emit_bin(f, ir.IrOp.IR_SHR, dv, v1, v2)
+            son
+            cg.ir_son_vreg = dv
+            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+            dondur 1
+        son
+        opc2: b8 = 148
+        eger c1 == '=' ve c2 == '='
+            opc2 = 148
+        yoksa
+            eger c1 == '!' ve c2 == '='
+                opc2 = 149
+            yoksa
+                eger c1 == '<' ve c2 == '='
+                    eger isaretli == 1
+                        opc2 = 158
+                    yoksa
+                        opc2 = 150
+                    son
+                yoksa
+                    eger isaretli == 1
+                        opc2 = 157
+                    yoksa
+                        opc2 = 147
+                    son
+                son
+            son
+        son
+        ir.ir_emit_cmp_set(f, dv, v1, v2, opc2)
+        cg.ir_son_vreg = dv
+        tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+        dondur 1
+    son
+
+    m_op = "bilinmeyen ikili islec"
+    hata_ver(cg, d.satir, m_op, m_op.uzunluk)
+    dondur 0
+son
+
+fonk b32 ir_ifade(cg: *Codegen, d: *parser.Dugum)
+    f: *ir.IrFunc = cg.irf
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_SAYI veya d.tur == parser.Dugum_Turu.DUGUM_KARAKTER
+        dv: b32 = ir.ir_vreg_yeni(f)
+        ir.ir_emit_movi(f, dv, d.deger)
+        cg.ir_son_vreg = dv
+        tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_BOS
+        dv0: b32 = ir.ir_vreg_yeni(f)
+        ir.ir_emit_movi(f, dv0, 0)
+        cg.ir_son_vreg = dv0
+        tip_son_ayarla(cg, Cg_Tip.TIP_PTR_BN, 1, bos)
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_METIN
+        slen: b64 = 0
+        doff: b64 = metin_havuzuna_ekle(cg, d.metin_ptr, d.metin_uz, adres(slen))
+        dvm: b32 = ir.ir_vreg_yeni(f)
+        ir.ir_emit_lea_rel(f, dvm, Fix_Turu.FIX_RODATA, 0, doff)
+        cg.ir_son_vreg = dvm
+        tip_son_ayarla(cg, Cg_Tip.TIP_PTR_BN, 1, bos)
+        cg.son_str_var = 1
+        cg.son_str_uz = slen
+        cg.son_ro = 1
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_DEG
+        y: *Yerel = yerel_bul(cg, d.metin_ptr, d.metin_uz)
+        eger y != bos
+            cg.ir_son_vreg = ir_deger_yukle_yerel(cg, y)
+            tip_son_ayarla(cg, y.tur, y.bayt, y.yapi_ptr)
+            cg.son_str_var = y.str_var
+            cg.son_str_uz = y.str_uz
+            cg.son_ro = y.ro_var
+            dondur 1
+        son
+        sbp: b64 = 0
+        eger sabit_kayit_bul(cg, cg.aktif_mod, d.metin_ptr, d.metin_uz, adres(sbp)) == 1
+            sb_d: *SabitBilgi = *SabitBilgi(sbp)
+            dvs: b32 = ir.ir_vreg_yeni(f)
+            eger sb_d.tur == Sabit_Turu.SABIT_SAYI
+                ir.ir_emit_movi(f, dvs, sb_d.deger)
+                cg.ir_son_vreg = dvs
+                tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+                dondur 1
+            son
+            ir.ir_emit_lea_rel(f, dvs, Fix_Turu.FIX_RODATA, 0, sb_d.ro_off)
+            cg.ir_son_vreg = dvs
+            tip_son_ayarla(cg, Cg_Tip.TIP_PTR_BN, sb_d.elem_bayt, bos)
+            cg.son_ro = 1
+            eger sb_d.tur == Sabit_Turu.SABIT_METIN
+                cg.son_str_var = 1
+                cg.son_str_uz = sb_d.dizi_uz
+            son
+            dondur 1
+        son
+        gl: *GlobalBilgi = global_bul(cg, cg.aktif_mod, d.metin_ptr, d.metin_uz)
+        eger gl != bos
+            bw: b64 = 8
+            eger gl.tur == Cg_Tip.TIP_BN
+                bw = gl.bayt
+            son
+            dvg: b32 = ir.ir_vreg_yeni(f)
+            ir.ir_emit_load_global(f, dvg, gl.data_off, b8(bw))
+            cg.ir_son_vreg = dvg
+            tip_son_ayarla(cg, gl.tur, gl.bayt, gl.yapi_ptr)
+            dondur 1
+        son
+        md_err = "tanimsiz degisken"
+        hata_ver(cg, d.satir, md_err, md_err.uzunluk)
+        dondur 0
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_TEKLI
+        eger ir_ifade(cg, d.sol) == 0
+            dondur 0
+        son
+        sv: b32 = cg.ir_son_vreg
+        dvt: b32 = ir.ir_vreg_yeni(f)
+        eger d.metin_uz == 1 ve d.metin_ptr[0] == '-'
+            ir.ir_emit_un(f, ir.IrOp.IR_NEG, dvt, sv, 8)
+        yoksa
+            eger d.metin_uz == 1 ve d.metin_ptr[0] == '~'
+                ir.ir_emit_un(f, ir.IrOp.IR_NOT, dvt, sv, 8)
+            yoksa
+                ir.ir_emit_un(f, ir.IrOp.IR_LNOT, dvt, sv, 8)
+            son
+        son
+        cg.ir_son_vreg = dvt
+        tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_IKILI
+        dondur ir_ikili(cg, d)
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_CAST
+        eger ir_ifade(cg, d.sag) == 0
+            dondur 0
+        son
+        cv: b32 = cg.ir_son_vreg
+        pro_c: b8 = cg.son_ro
+        tt: b8 = 0
+        tb: b64 = 0
+        ty: b64 = 0
+        eger tip_dugum_coz(cg, d.sol, adres(tt), adres(tb), adres(ty)) == 0
+            dondur 0
+        son
+        eger tt == Cg_Tip.TIP_BN
+            cv = ir_mask_bn(f, cv, tb)
+        son
+        cg.ir_son_vreg = cv
+        tip_son_ayarla(cg, tt, tb, *YapiBilgi(ty))
+        eger tt != Cg_Tip.TIP_BN
+            cg.son_ro = pro_c
+        son
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_ISARET_CAST
+        eger ir_ifade(cg, d.sol) == 0
+            dondur 0
+        son
+        eger d.alt_tur == 1
+            cg.son_isaret = 1
+        yoksa
+            cg.son_isaret = 2
+        son
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_PTR_OKU
+        eger ir_ifade(cg, d.sol) == 0
+            dondur 0
+        son
+        bw2: b64 = bn_bayt(d.metin_ptr, d.metin_uz)
+        dvp: b32 = ir.ir_vreg_yeni(f)
+        ir.ir_emit_load(f, dvp, cg.ir_son_vreg, 0, b8(bw2))
+        cg.ir_son_vreg = dvp
+        tip_son_ayarla(cg, Cg_Tip.TIP_BN, bw2, bos)
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_ALAN
+        k_uz = "uzunluk"
+        eger d.sol.tur == parser.Dugum_Turu.DUGUM_METIN ve str_esit(d.metin_ptr, d.metin_uz, k_uz, k_uz.uzunluk) == 1
+            dvl1: b32 = ir.ir_vreg_yeni(f)
+            ir.ir_emit_movi(f, dvl1, metin_cozulmus_uzunluk(d.sol.metin_ptr, d.sol.metin_uz))
+            cg.ir_son_vreg = dvl1
+            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+            dondur 1
+        son
+        eger d.sol.tur == parser.Dugum_Turu.DUGUM_DEG
+            y2: *Yerel = yerel_bul(cg, d.sol.metin_ptr, d.sol.metin_uz)
+            eger y2 != bos ve y2.str_var == 1 ve str_esit(d.metin_ptr, d.metin_uz, k_uz, k_uz.uzunluk) == 1
+                dvl2: b32 = ir.ir_vreg_yeni(f)
+                ir.ir_emit_movi(f, dvl2, y2.str_uz)
+                cg.ir_son_vreg = dvl2
+                tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+                dondur 1
+            son
+            eger y2 == bos
+                sbu_p: b64 = 0
+                eger str_esit(d.metin_ptr, d.metin_uz, k_uz, k_uz.uzunluk) == 1 ve sabit_kayit_bul(cg, cg.aktif_mod, d.sol.metin_ptr, d.sol.metin_uz, adres(sbu_p)) == 1
+                    sbu: *SabitBilgi = *SabitBilgi(sbu_p)
+                    eger sbu.tur == Sabit_Turu.SABIT_METIN veya sbu.tur == Sabit_Turu.SABIT_DIZI
+                        dvl3: b32 = ir.ir_vreg_yeni(f)
+                        ir.ir_emit_movi(f, dvl3, sbu.dizi_uz)
+                        cg.ir_son_vreg = dvl3
+                        tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+                        dondur 1
+                    son
+                son
+                kb: *KumeBilgi = kume_bul_mod(cg, cg.aktif_mod, d.sol.metin_ptr, d.sol.metin_uz)
+                eger kb != bos
+                    kv: b64 = 0
+                    eger kume_uye_bul(kb, d.metin_ptr, d.metin_uz, adres(kv)) == 0
+                        mku = "kume uyesi bulunamadi"
+                        hata_ver(cg, d.satir, mku, mku.uzunluk)
+                        dondur 0
+                    son
+                    dvk: b32 = ir.ir_vreg_yeni(f)
+                    ir.ir_emit_movi(f, dvk, kv)
+                    cg.ir_son_vreg = dvk
+                    tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+                    dondur 1
+                son
+                md2: *Modul = modul_bul(cg, d.sol.metin_ptr, d.sol.metin_uz)
+                eger md2 != bos
+                    sp2: b64 = 0
+                    sr2: b32 = sabit_kayit_bul(cg, md2, d.metin_ptr, d.metin_uz, adres(sp2))
+                    eger sr2 == 2
+                        ms_err3 = "mahrem sabite erisilemez"
+                        hata_ver(cg, d.satir, ms_err3, ms_err3.uzunluk)
+                        dondur 0
+                    son
+                    eger sr2 == 1
+                        sb2: *SabitBilgi = *SabitBilgi(sp2)
+                        dvms: b32 = ir.ir_vreg_yeni(f)
+                        eger sb2.tur == Sabit_Turu.SABIT_SAYI
+                            ir.ir_emit_movi(f, dvms, sb2.deger)
+                            cg.ir_son_vreg = dvms
+                            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+                            dondur 1
+                        son
+                        ir.ir_emit_lea_rel(f, dvms, Fix_Turu.FIX_RODATA, 0, sb2.ro_off)
+                        cg.ir_son_vreg = dvms
+                        tip_son_ayarla(cg, Cg_Tip.TIP_PTR_BN, sb2.elem_bayt, bos)
+                        cg.son_ro = 1
+                        eger sb2.tur == Sabit_Turu.SABIT_METIN
+                            cg.son_str_var = 1
+                            cg.son_str_uz = sb2.dizi_uz
+                        son
+                        dondur 1
+                    son
+                    gl3: *GlobalBilgi = global_bul(cg, md2, d.metin_ptr, d.metin_uz)
+                    eger gl3 != bos
+                        eger md2 != cg.aktif_mod ve gl3.erisim == 0
+                            mg_err3 = "mahrem globale erisilemez"
+                            hata_ver(cg, d.satir, mg_err3, mg_err3.uzunluk)
+                            dondur 0
+                        son
+                        bw3: b64 = 8
+                        eger gl3.tur == Cg_Tip.TIP_BN
+                            bw3 = gl3.bayt
+                        son
+                        dvmg: b32 = ir.ir_vreg_yeni(f)
+                        ir.ir_emit_load_global(f, dvmg, gl3.data_off, b8(bw3))
+                        cg.ir_son_vreg = dvmg
+                        tip_son_ayarla(cg, gl3.tur, gl3.bayt, gl3.yapi_ptr)
+                        dondur 1
+                    son
+                son
+            son
+        son
+        eger d.sol.tur == parser.Dugum_Turu.DUGUM_ALAN ve d.sol.sol.tur == parser.Dugum_Turu.DUGUM_DEG
+            md3: *Modul = modul_bul(cg, d.sol.sol.metin_ptr, d.sol.sol.metin_uz)
+            eger md3 != bos ve yerel_bul(cg, d.sol.sol.metin_ptr, d.sol.sol.metin_uz) == bos ve global_bul(cg, cg.aktif_mod, d.sol.sol.metin_ptr, d.sol.sol.metin_uz) == bos
+                eger str_esit(d.metin_ptr, d.metin_uz, k_uz, k_uz.uzunluk) == 1
+                    spm_u: b64 = 0
+                    srm_u: b32 = sabit_kayit_bul(cg, md3, d.sol.metin_ptr, d.sol.metin_uz, adres(spm_u))
+                    eger srm_u == 2
+                        ms_mu = "mahrem sabite erisilemez"
+                        hata_ver(cg, d.satir, ms_mu, ms_mu.uzunluk)
+                        dondur 0
+                    son
+                    eger srm_u == 1
+                        sbmu: *SabitBilgi = *SabitBilgi(spm_u)
+                        eger sbmu.tur == Sabit_Turu.SABIT_METIN veya sbmu.tur == Sabit_Turu.SABIT_DIZI
+                            dvl4: b32 = ir.ir_vreg_yeni(f)
+                            ir.ir_emit_movi(f, dvl4, sbmu.dizi_uz)
+                            cg.ir_son_vreg = dvl4
+                            tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+                            dondur 1
+                        son
+                    son
+                son
+                kb3: *KumeBilgi = kume_bul_mod(cg, md3, d.sol.metin_ptr, d.sol.metin_uz)
+                eger kb3 != bos
+                    eger md3 != cg.aktif_mod ve kb3.erisim == 0
+                        mk_err3 = "mahrem kumeye erisilemez"
+                        hata_ver(cg, d.satir, mk_err3, mk_err3.uzunluk)
+                        dondur 0
+                    son
+                    kv3: b64 = 0
+                    eger kume_uye_bul(kb3, d.metin_ptr, d.metin_uz, adres(kv3)) == 0
+                        mku3 = "kume uyesi bulunamadi"
+                        hata_ver(cg, d.satir, mku3, mku3.uzunluk)
+                        dondur 0
+                    son
+                    dvk3: b32 = ir.ir_vreg_yeni(f)
+                    ir.ir_emit_movi(f, dvk3, kv3)
+                    cg.ir_son_vreg = dvk3
+                    tip_son_ayarla(cg, Cg_Tip.TIP_BN, 8, bos)
+                    dondur 1
+                son
+            son
+        son
+        eger ir_ifade(cg, d.sol) == 0
+            dondur 0
+        son
+        base_a: b32 = cg.ir_son_vreg
+        eger cg.son_tur != Cg_Tip.TIP_YAPI ve cg.son_tur != Cg_Tip.TIP_PTR_YAPI
+            my2 = "alan erisimi yapi veya *yapi gerektirir"
+            hata_ver(cg, d.satir, my2, my2.uzunluk)
+            dondur 0
+        son
+        ab: *AlanBilgi = alan_bul(cg.son_yapi, d.metin_ptr, d.metin_uz)
+        eger ab == bos
+            ma2 = "yapi alani bulunamadi"
+            hata_ver(cg, d.satir, ma2, ma2.uzunluk)
+            dondur 0
+        son
+        bw4: b64 = 8
+        eger ab.tur == Cg_Tip.TIP_BN
+            bw4 = ab.bayt
+        son
+        dva: b32 = ir.ir_vreg_yeni(f)
+        ir.ir_emit_load(f, dva, base_a, ab.off, b8(bw4))
+        cg.ir_son_vreg = dva
+        tip_son_ayarla(cg, ab.tur, ab.bayt, ab.yapi_ptr)
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_INDEKS
+        eger ir_ifade(cg, d.sol) == 0
+            dondur 0
+        son
+        base_i: b32 = cg.ir_son_vreg
+        bt: b8 = cg.son_tur
+        bb: b64 = cg.son_bayt
+        by: *YapiBilgi = cg.son_yapi
+        eb: b64 = 1
+        eger bt == Cg_Tip.TIP_PTR_BN
+            eb = bb
+        yoksa
+            eger bt == Cg_Tip.TIP_PTR_YAPI ve by != bos
+                eb = by.boyut
+            yoksa
+                mi2 = "indeksleme pointer gerektirir"
+                hata_ver(cg, d.satir, mi2, mi2.uzunluk)
+                dondur 0
+            son
+        son
+        eger ir_ifade(cg, d.sag) == 0
+            dondur 0
+        son
+        idx_i: b32 = cg.ir_son_vreg
+        off_i: b32 = idx_i
+        eger u(eb) > 1
+            off_i = ir.ir_vreg_yeni(f)
+            ir.ir_emit_bini(f, ir.IrOp.IR_MULI, off_i, idx_i, eb)
+        son
+        adr_i: b32 = ir.ir_vreg_yeni(f)
+        ir.ir_emit_bin(f, ir.IrOp.IR_ADD, adr_i, base_i, off_i)
+        eger bt == Cg_Tip.TIP_PTR_BN
+            dvi: b32 = ir.ir_vreg_yeni(f)
+            ir.ir_emit_load(f, dvi, adr_i, 0, b8(eb))
+            cg.ir_son_vreg = dvi
+            tip_son_ayarla(cg, Cg_Tip.TIP_BN, eb, bos)
+        yoksa
+            cg.ir_son_vreg = adr_i
+            tip_son_ayarla(cg, Cg_Tip.TIP_YAPI, eb, by)
+        son
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_YENI
+        yt: b8 = 0
+        yb: b64 = 0
+        yy: b64 = 0
+        eger tip_dugum_coz(cg, d.sol, adres(yt), adres(yb), adres(yy)) == 0
+            dondur 0
+        son
+        esz: b64 = yb
+        sz_v: b32 = 0
+        eger d.sag != bos
+            eger ir_ifade(cg, d.sag) == 0
+                dondur 0
+            son
+            sz_v = cg.ir_son_vreg
+            eger u(esz) > 1
+                sz_m: b32 = ir.ir_vreg_yeni(f)
+                ir.ir_emit_bini(f, ir.IrOp.IR_MULI, sz_m, sz_v, esz)
+                sz_v = sz_m
+            son
+        yoksa
+            sz_v = ir.ir_vreg_yeni(f)
+            ir.ir_emit_movi(f, sz_v, esz)
+        son
+        ir.ir_emit_arg(f, 0, sz_v)
+        dv_y: b32 = ir.ir_vreg_yeni(f)
+        ir.ir_emit_call(f, dv_y, 0, b64(cg.alloc_fn), 0, 1, 1)
+        cg.ir_son_vreg = dv_y
+        eger yt == Cg_Tip.TIP_BN
+            tip_son_ayarla(cg, Cg_Tip.TIP_PTR_BN, yb, bos)
+        yoksa
+            tip_son_ayarla(cg, Cg_Tip.TIP_PTR_YAPI, 8, *YapiBilgi(yy))
+        son
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_DIZI_LIT
+        cnt: b64 = 0
+        eg: *parser.Dugum = d.ek
+        dongu
+            eger eg == bos
+                kir
+            son
+            cnt = cnt + 1
+            eg = eg.sonraki
+        son
+        doff: b64 = ir.ir_slot_ayir(f, hizala_yukari(cnt, 8), 8)
+        b_arr: b32 = ir.ir_vreg_yeni(f)
+        ir.ir_emit_lea_stack(f, b_arr, doff)
+        idx: b64 = 0
+        eg = d.ek
+        dongu
+            eger eg == bos
+                kir
+            son
+            eger ir_ifade(cg, eg) == 0
+                dondur 0
+            son
+            ir.ir_emit_store(f, b_arr, idx, cg.ir_son_vreg, 1)
+            idx = idx + 1
+            eg = eg.sonraki
+        son
+        cg.ir_son_vreg = b_arr
+        tip_son_ayarla(cg, Cg_Tip.TIP_PTR_BN, 1, bos)
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_CAGRI
+        t2_d: b8 = 0
+        b2_d: b64 = 0
+        y2_d: b64 = 0
+        v2_d: b32 = 0
+        dondur ir_cagri_ic(cg, d, 0, adres(t2_d), adres(b2_d), adres(y2_d), adres(v2_d))
+    son
+
+    mu = "desteklenmeyen ifade dugumu"
+    hata_ver(cg, d.satir, mu, mu.uzunluk)
+    dondur 0
+son
+
+fonk b32 ir_blok(cg: *Codegen, bas: *parser.Dugum)
+    it: *parser.Dugum = bas
+    dongu
+        eger it == bos
+            kir
+        son
+        eger ir_deyim(cg, it) == 0
+            dondur 0
+        son
+        it = it.sonraki
+    son
+    dondur 1
+son
+
+fonk b32 ir_tek_hedef_kaydet(cg: *Codegen, hedef: *parser.Dugum, src_v: b32, src_tur: b8, src_bayt: b64, src_yapi: *YapiBilgi)
+    f: *ir.IrFunc = cg.irf
+    k_alt = "_"
+    eger hedef.tur == parser.Dugum_Turu.DUGUM_DEG ve str_esit(hedef.metin_ptr, hedef.metin_uz, k_alt, k_alt.uzunluk) == 1
+        dondur 1
+    son
+    eger hedef.tur == parser.Dugum_Turu.DUGUM_DEG
+        y: *Yerel = yerel_bul(cg, hedef.metin_ptr, hedef.metin_uz)
+        eger y == bos ve global_bul(cg, cg.aktif_mod, hedef.metin_ptr, hedef.metin_uz) == bos
+            yn: *Yerel = yerel_ekle(cg, hedef.metin_ptr, hedef.metin_uz, 0, src_tur, src_bayt, src_yapi)
+            eger ir_adr_var_mi(cg, hedef.metin_ptr, hedef.metin_uz) == 1
+                yn.ir_stack = 1
+                yn.ir_slot = ir.ir_slot_ayir(f, 8, 8)
+            yoksa
+                yn.ir_stack = 0
+                yn.ir_vreg = ir.ir_vreg_yeni(f)
+            son
+            ir_yerel_yaz(cg, yn, src_v)
+            dondur 1
+        son
+        eger y != bos
+            eger y.tur == Cg_Tip.TIP_YAPI
+                my = "yapi degiskenine donus degeri atanamaz"
+                hata_ver(cg, hedef.satir, my, my.uzunluk)
+                dondur 0
+            son
+            y.str_var = 0
+            y.str_uz = 0
+            ir_yerel_yaz(cg, y, src_v)
+            dondur 1
+        son
+    son
+    lb: b64 = 8
+    eger ir_lvalue_adres(cg, hedef, adres(lb)) == 0
+        dondur 0
+    son
+    ir.ir_emit_store(f, cg.ir_son_vreg, 0, src_v, b8(lb))
+    dondur 1
+son
+
+fonk b32 ir_deyim(cg: *Codegen, d: *parser.Dugum)
+    f: *ir.IrFunc = cg.irf
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_DEGISKEN
+        eger d.alt_tur == 2
+            eger d.sag == bos veya d.sag.tur != parser.Dugum_Turu.DUGUM_CAGRI
+                m_dc = "cift bildirim sag tarafi fonksiyon cagrisi olmali"
+                hata_ver(cg, d.satir, m_dc, m_dc.uzunluk)
+                dondur 0
+            son
+            vt1: b8 = 0
+            vb1: b64 = 0
+            vy1: b64 = 0
+            eger tip_dugum_coz(cg, d.sol, adres(vt1), adres(vb1), adres(vy1)) == 0
+                dondur 0
+            son
+            vt2: b8 = 0
+            vb2: b64 = 0
+            vy2: b64 = 0
+            eger tip_dugum_coz(cg, d.ek.sol, adres(vt2), adres(vb2), adres(vy2)) == 0
+                dondur 0
+            son
+            eger vt1 == Cg_Tip.TIP_YAPI veya vt2 == Cg_Tip.TIP_YAPI
+                m_dy2 = "yapi degiskenine cift donus atanamaz"
+                hata_ver(cg, d.satir, m_dy2, m_dy2.uzunluk)
+                dondur 0
+            son
+            rt2_d: b8 = 0
+            rb2_d: b64 = 0
+            ry2_d: b64 = 0
+            rv2_d: b32 = 0
+            eger ir_cagri_ic(cg, d.sag, 1, adres(rt2_d), adres(rb2_d), adres(ry2_d), adres(rv2_d)) == 0
+                dondur 0
+            son
+            rv1_d: b32 = cg.ir_son_vreg
+            k_alt_d = "_"
+            eger str_esit(d.metin_ptr, d.metin_uz, k_alt_d, k_alt_d.uzunluk) == 0
+                yv1: *Yerel = yerel_ekle(cg, d.metin_ptr, d.metin_uz, 0, vt1, vb1, *YapiBilgi(vy1))
+                eger ir_adr_var_mi(cg, d.metin_ptr, d.metin_uz) == 1
+                    yv1.ir_stack = 1
+                    yv1.ir_slot = ir.ir_slot_ayir(f, 8, 8)
+                yoksa
+                    yv1.ir_stack = 0
+                    yv1.ir_vreg = ir.ir_vreg_yeni(f)
+                son
+                ir_yerel_yaz(cg, yv1, rv1_d)
+            son
+            eger str_esit(d.ek.metin_ptr, d.ek.metin_uz, k_alt_d, k_alt_d.uzunluk) == 0
+                yv2: *Yerel = yerel_ekle(cg, d.ek.metin_ptr, d.ek.metin_uz, 0, vt2, vb2, *YapiBilgi(vy2))
+                eger ir_adr_var_mi(cg, d.ek.metin_ptr, d.ek.metin_uz) == 1
+                    yv2.ir_stack = 1
+                    yv2.ir_slot = ir.ir_slot_ayir(f, 8, 8)
+                yoksa
+                    yv2.ir_stack = 0
+                    yv2.ir_vreg = ir.ir_vreg_yeni(f)
+                son
+                ir_yerel_yaz(cg, yv2, rv2_d)
+            son
+            dondur 1
+        son
+
+        vt: b8 = 0
+        vb: b64 = 0
+        vy: b64 = 0
+        eger tip_dugum_coz(cg, d.sol, adres(vt), adres(vb), adres(vy)) == 0
+            dondur 0
+        son
+        eger vt == Cg_Tip.TIP_YAPI
+            yp: *YapiBilgi = *YapiBilgi(vy)
+            off_s: b64 = ir.ir_slot_ayir(f, yp.boyut, yp.hiza)
+            bs_v: b32 = ir.ir_vreg_yeni(f)
+            ir.ir_emit_lea_stack(f, bs_v, off_s)
+            zv_s: b32 = ir.ir_vreg_yeni(f)
+            ir.ir_emit_movi(f, zv_s, 0)
+            zk: b64 = 0
+            dongu
+                eger u(zk + 8) > u(yp.boyut)
+                    kir
+                son
+                ir.ir_emit_store(f, bs_v, zk, zv_s, 8)
+                zk = zk + 8
+            son
+            dongu
+                eger u(zk) >= u(yp.boyut)
+                    kir
+                son
+                ir.ir_emit_store(f, bs_v, zk, zv_s, 1)
+                zk = zk + 1
+            son
+            ys: *Yerel = yerel_ekle(cg, d.metin_ptr, d.metin_uz, 0, vt, vb, yp)
+            ys.ir_stack = 1
+            ys.ir_slot = off_s
+            dondur 1
+        son
+
+        yv: *Yerel = yerel_ekle(cg, d.metin_ptr, d.metin_uz, 0, vt, vb, *YapiBilgi(vy))
+        eger ir_adr_var_mi(cg, d.metin_ptr, d.metin_uz) == 1
+            yv.ir_stack = 1
+            yv.ir_slot = ir.ir_slot_ayir(f, 8, 8)
+        yoksa
+            yv.ir_stack = 0
+            yv.ir_vreg = ir.ir_vreg_yeni(f)
+        son
+        eger d.sag != bos
+            eger ir_ifade(cg, d.sag) == 0
+                dondur 0
+            son
+            yv.str_var = cg.son_str_var
+            yv.str_uz = cg.son_str_uz
+            yv.ro_var = cg.son_ro
+            ir_yerel_yaz(cg, yv, cg.ir_son_vreg)
+        yoksa
+            zv0: b32 = ir.ir_vreg_yeni(f)
+            ir.ir_emit_movi(f, zv0, 0)
+            ir_yerel_yaz(cg, yv, zv0)
+        son
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_ATAMA
+        eger d.alt_tur == 2
+            eger d.sag == bos veya d.sag.tur != parser.Dugum_Turu.DUGUM_CAGRI
+                m_ac = "cift atama sag tarafi fonksiyon cagrisi olmali"
+                hata_ver(cg, d.satir, m_ac, m_ac.uzunluk)
+                dondur 0
+            son
+            at2: b8 = 0
+            ab2: b64 = 0
+            ay2: b64 = 0
+            av2: b32 = 0
+            eger ir_cagri_ic(cg, d.sag, 1, adres(at2), adres(ab2), adres(ay2), adres(av2)) == 0
+                dondur 0
+            son
+            av1: b32 = cg.ir_son_vreg
+            at1: b8 = cg.son_tur
+            ab1: b64 = cg.son_bayt
+            ay1: *YapiBilgi = cg.son_yapi
+            eger ir_tek_hedef_kaydet(cg, d.sol, av1, at1, ab1, ay1) == 0
+                dondur 0
+            son
+            eger ir_tek_hedef_kaydet(cg, d.ek, av2, at2, ab2, *YapiBilgi(ay2)) == 0
+                dondur 0
+            son
+            dondur 1
+        son
+        eger d.sol.tur == parser.Dugum_Turu.DUGUM_DEG
+            y: *Yerel = yerel_bul(cg, d.sol.metin_ptr, d.sol.metin_uz)
+            eger y == bos ve global_bul(cg, cg.aktif_mod, d.sol.metin_ptr, d.sol.metin_uz) == bos
+                eger ir_ifade(cg, d.sag) == 0
+                    dondur 0
+                son
+                nt: b8 = cg.son_tur
+                nb: b64 = cg.son_bayt
+                ny: *YapiBilgi = cg.son_yapi
+                nsv: b8 = cg.son_str_var
+                nsu: b64 = cg.son_str_uz
+                nro: b8 = cg.son_ro
+                rv_n: b32 = cg.ir_son_vreg
+                yn: *Yerel = yerel_ekle(cg, d.sol.metin_ptr, d.sol.metin_uz, 0, nt, nb, ny)
+                yn.str_var = nsv
+                yn.str_uz = nsu
+                yn.ro_var = nro
+                eger ir_adr_var_mi(cg, d.sol.metin_ptr, d.sol.metin_uz) == 1
+                    yn.ir_stack = 1
+                    yn.ir_slot = ir.ir_slot_ayir(f, 8, 8)
+                yoksa
+                    yn.ir_stack = 0
+                    yn.ir_vreg = ir.ir_vreg_yeni(f)
+                son
+                ir_yerel_yaz(cg, yn, rv_n)
+                dondur 1
+            son
+            eger y != bos
+                eger ir_ifade(cg, d.sag) == 0
+                    dondur 0
+                son
+                y.str_var = cg.son_str_var
+                y.str_uz = cg.son_str_uz
+                y.ro_var = cg.son_ro
+                ir_yerel_yaz(cg, y, cg.ir_son_vreg)
+                dondur 1
+            son
+        son
+        lb: b64 = 8
+        eger ir_lvalue_adres(cg, d.sol, adres(lb)) == 0
+            dondur 0
+        son
+        lhs_a: b32 = cg.ir_son_vreg
+        eger ir_ifade(cg, d.sag) == 0
+            dondur 0
+        son
+        ir.ir_emit_store(f, lhs_a, 0, cg.ir_son_vreg, b8(lb))
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_EGER
+        le: b64 = ir.ir_etiket_yeni(f)
+        lf: b64 = ir.ir_etiket_yeni(f)
+        eger ir_ifade(cg, d.sol) == 0
+            dondur 0
+        son
+        ir.ir_emit_jcond(f, ir.IrOp.IR_JZ, cg.ir_son_vreg, le)
+        eger ir_blok(cg, d.ek) == 0
+            dondur 0
+        son
+        eger d.sag != bos
+            ir.ir_emit_jmp(f, lf)
+            ir.ir_emit_label(f, le)
+            eger ir_blok(cg, d.sag) == 0
+                dondur 0
+            son
+            ir.ir_emit_label(f, lf)
+        yoksa
+            ir.ir_emit_label(f, le)
+        son
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_DONGU
+        lb2: b64 = ir.ir_etiket_yeni(f)
+        ls2: b64 = ir.ir_etiket_yeni(f)
+        dk: *DonguKayit = yeni DonguKayit
+        dk.bas_lbl = lb2
+        dk.son_lbl = ls2
+        dk.onceki = cg.donguler
+        cg.donguler = dk
+        ir.ir_emit_label(f, lb2)
+        eger ir_blok(cg, d.ek) == 0
+            dondur 0
+        son
+        ir.ir_emit_jmp(f, lb2)
+        ir.ir_emit_label(f, ls2)
+        cg.donguler = dk.onceki
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_KIR
+        eger cg.donguler == bos
+            mk = "'kir' yalnizca dongu icinde kullanilir"
+            hata_ver(cg, d.satir, mk, mk.uzunluk)
+            dondur 0
+        son
+        ir.ir_emit_jmp(f, cg.donguler.son_lbl)
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_DEVAM
+        eger cg.donguler == bos
+            md = "'devam' yalnizca dongu icinde kullanilir"
+            hata_ver(cg, d.satir, md, md.uzunluk)
+            dondur 0
+        son
+        ir.ir_emit_jmp(f, cg.donguler.bas_lbl)
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_DONDUR
+        eger cg.aktif_fonk.ret2_var == 1
+            eger d.sag == bos
+                m_r2 = "bu fonksiyon 2 deger dondurmeli"
+                hata_ver(cg, d.satir, m_r2, m_r2.uzunluk)
+                dondur 0
+            son
+            eger ir_ifade(cg, d.sol) == 0
+                dondur 0
+            son
+            rv1: b32 = cg.ir_son_vreg
+            eger cg.aktif_fonk.ret_tur == Cg_Tip.TIP_BN
+                rv1 = ir_mask_bn(f, rv1, cg.aktif_fonk.ret_bayt)
+            son
+            eger ir_ifade(cg, d.sag) == 0
+                dondur 0
+            son
+            rv2: b32 = cg.ir_son_vreg
+            eger cg.aktif_fonk.ret2_tur == Cg_Tip.TIP_BN
+                rv2 = ir_mask_bn(f, rv2, cg.aktif_fonk.ret2_bayt)
+            son
+            ir.ir_emit_ret(f, rv1, rv2, 2)
+            dondur 1
+        son
+        eger d.sag != bos
+            m_r1 = "tek donuslu fonksiyondan 2 deger dondurulemez"
+            hata_ver(cg, d.satir, m_r1, m_r1.uzunluk)
+            dondur 0
+        son
+        eger ir_ifade(cg, d.sol) == 0
+            dondur 0
+        son
+        rv: b32 = cg.ir_son_vreg
+        eger cg.aktif_fonk.ret_tur == Cg_Tip.TIP_BN
+            rv = ir_mask_bn(f, rv, cg.aktif_fonk.ret_bayt)
+        son
+        ir.ir_emit_ret(f, rv, 0, 1)
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_BIRAK
+        eger ir_ifade(cg, d.sol) == 0
+            dondur 0
+        son
+        ir.ir_emit_arg(f, 0, cg.ir_son_vreg)
+        ir.ir_emit_call(f, 0, 0, b64(cg.free_fn), 0, 1, 0)
+        dondur 1
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_UNSAFE
+        dondur ir_blok(cg, d.ek)
+    son
+
+    eger d.tur == parser.Dugum_Turu.DUGUM_IFADE_DEYIM
+        dondur ir_ifade(cg, d.sol)
+    son
+
+    m_dy = "desteklenmeyen deyim dugumu"
+    hata_ver(cg, d.satir, m_dy, m_dy.uzunluk)
+    dondur 0
+son
+
+fonk b32 fonk_ir_hazirla(cg: *Codegen, fn: *FonkBilgi)
+    cg.aktif_mod = fn.mod
+    cg.aktif_fonk = fn
+    cg.yereller = bos
+    cg.donguler = bos
+    cg.ir_adr_adlar = bos
+    cg.ir_son_vreg = 0
+
+    irf: *ir.IrFunc = ir.ir_olustur()
+    cg.irf = irf
+
+    -- adres(x) kullanilan yerel adlari topla
+    ir_adres_tara(cg, fn.ast.ek)
+
+    -- Parametreleri IR_PARAM ile vreglere veya stack yuvasina al
+    p_idx: b64 = 0
+    pg: *ParamBilgi = fn.params
+    dongu
+        eger pg == bos
+            kir
+        son
+        pv: b32 = ir.ir_vreg_yeni(irf)
+        ir.ir_emit_param(irf, pv, b8(p_idx))
+        yp: *Yerel = yerel_ekle(cg, pg.ad_ptr, pg.ad_uz, 0, pg.tur, pg.bayt, pg.yapi_ptr)
+        eger ir_adr_var_mi(cg, pg.ad_ptr, pg.ad_uz) == 1
+            yp.ir_stack = 1
+            yp.ir_slot = ir.ir_slot_ayir(irf, 8, 8)
+            ir.ir_emit_store_stack(irf, yp.ir_slot, pv, 8)
+        yoksa
+            yp.ir_stack = 0
+            yp.ir_vreg = pv
+        son
+        p_idx = p_idx + 1
+        pg = pg.sonraki
+    son
+
+    eger ir_blok(cg, fn.ast.ek) == 0
+        ir.ir_sil(irf)
+        cg.irf = bos
+        dondur 0
+    son
+
+    -- Implicit donus
+    zv1: b32 = ir.ir_vreg_yeni(irf)
+    ir.ir_emit_movi(irf, zv1, 0)
+    eger fn.ret2_var == 1
+        zv2: b32 = ir.ir_vreg_yeni(irf)
+        ir.ir_emit_movi(irf, zv2, 0)
+        ir.ir_emit_ret(irf, zv1, zv2, 2)
+    yoksa
+        ir.ir_emit_ret(irf, zv1, 0, 1)
+    son
+
+    fn.ir_func = irf
+    cg.irf = bos
+    dondur 1
+son
+
+fonk b32 fonk_ir_derle(cg: *Codegen, fn: *FonkBilgi)
+    irf: *ir.IrFunc = fn.ir_func
+    fn.text_off = cg.text.uzunluk
+    ir.ir_derle_opt(irf, cg.text, cg.ir_opt)
+
+    ifx: *ir.IrFixup = irf.fixuplar
+    dongu
+        eger ifx == bos
+            kir
+        son
+        dis_fix_ekle(cg, ifx.tur, ifx.rel_off, *FonkBilgi(ifx.hedef_ptr), ifx.data_off)
+        ifx = ifx.sonraki
+    son
+
+    ir.ir_sil(irf)
+    fn.ir_func = bos
+    dondur 1
+son
+
 fonk b32 fonk_uret(cg: *Codegen, fn: *FonkBilgi)
     cg.aktif_mod = fn.mod
     cg.aktif_fonk = fn
@@ -3602,16 +5380,148 @@ umumi fonk b32 cg_derle(cg: *Codegen, ana_mod: *Modul)
         dondur 0
     son
 
-    -- Pass 2: tum fonksiyon govdeleri
-    fg: *FonkBilgi = cg.fonklar
-    dongu
-        eger fg == bos
-            kir
+    -- Pass 2: tum fonksiyon govdeleri (IR modunda once taslak, sonra satic acma, sonra kod)
+    eger cg.ir_mod == 1
+        fn_say: b64 = 0
+        fg: *FonkBilgi = cg.fonklar
+        dongu
+            eger fg == bos
+                kir
+            son
+            eger fonk_ir_hazirla(cg, fg) == 0
+                dondur 0
+            son
+            fn_say = fn_say + 1
+            fg = fg.sonraki
         son
-        eger fonk_uret(cg, fg) == 0
-            dondur 0
+        eger cg.ir_opt == 1 ve u(fn_say) > 0
+            fn_ptrs: *b64 = yeni b64[fn_say]
+            fn_irs: *b64 = yeni b64[fn_say]
+            fn_mod: *b8 = yeni b8[fn_say]
+            fn_yaprak: *b8 = yeni b8[fn_say]
+            yeni_irs: *b64 = yeni b64[fn_say]
+            fi: b64 = 0
+            fg = cg.fonklar
+            dongu
+                eger fg == bos
+                    kir
+                son
+                fn_ptrs[fi] = b64(fg)
+                fn_irs[fi] = b64(fg.ir_func)
+                fn_mod[fi] = fg.satic_mod
+                fn_yaprak[fi] = ir.ir_yaprak_mi(fg.ir_func)
+                fi = fi + 1
+                fg = fg.sonraki
+            son
+            tur: b64 = 0
+            dongu
+                eger u(tur) >= 2
+                    kir
+                son
+                degisti: b8 = 0
+                ri: b64 = 0
+                dongu
+                    eger u(ri) >= u(fn_say)
+                        kir
+                    son
+                    y_ir: *ir.IrFunc = ir.ir_satic_ac(*ir.IrFunc(fn_irs[ri]), fn_ptrs[ri], fn_ptrs, fn_irs, fn_mod, fn_yaprak, fn_say)
+                    yeni_irs[ri] = b64(y_ir)
+                    eger y_ir != bos
+                        degisti = 1
+                    son
+                    ri = ri + 1
+                son
+                eger degisti == 0
+                    kir
+                son
+                ui: b64 = 0
+                dongu
+                    eger u(ui) >= u(fn_say)
+                        kir
+                    son
+                    eger yeni_irs[ui] != 0
+                        ir.ir_sil(*ir.IrFunc(fn_irs[ui]))
+                        fn_irs[ui] = yeni_irs[ui]
+                        fb_u: *FonkBilgi = *FonkBilgi(fn_ptrs[ui])
+                        fb_u.ir_func = *ir.IrFunc(yeni_irs[ui])
+                        fn_yaprak[ui] = ir.ir_yaprak_mi(fb_u.ir_func)
+                    son
+                    ui = ui + 1
+                son
+                tur = tur + 1
+            son
+            -- Olu fonksiyon eleme (DFE): ana_fn uzerinden erisilebilirlik (FIX_CALL + FIX_FN_ADDR)
+            canli: *b8 = yeni b8[fn_say]
+            kuyruk: *b64 = yeni b64[fn_say]
+            ana_idx: b64 = 0 - 1
+            ci0: b64 = 0
+            dongu
+                eger u(ci0) >= u(fn_say)
+                    kir
+                son
+                canli[ci0] = 0
+                eger fn_ptrs[ci0] == b64(ana_fn)
+                    ana_idx = ci0
+                son
+                ci0 = ci0 + 1
+            son
+            eger ana_idx != (0 - 1)
+                canli[ana_idx] = 1
+                kuyruk[0] = ana_idx
+                q_bas: b64 = 0
+                q_son: b64 = 1
+                dongu
+                    eger u(q_bas) >= u(q_son)
+                        kir
+                    son
+                    cur_i: b64 = kuyruk[q_bas]
+                    q_bas = q_bas + 1
+                    q_son = ir.ir_canli_isaretle(*ir.IrFunc(fn_irs[cur_i]), fn_ptrs, fn_say, canli, kuyruk, q_son)
+                son
+                di: b64 = 0
+                dongu
+                    eger u(di) >= u(fn_say)
+                        kir
+                    son
+                    eger canli[di] == 0
+                        fb_d: *FonkBilgi = *FonkBilgi(fn_ptrs[di])
+                        ir.ir_sil(fb_d.ir_func)
+                        fb_d.ir_func = bos
+                    son
+                    di = di + 1
+                son
+            son
+            birak canli
+            birak kuyruk
+            birak fn_ptrs
+            birak fn_irs
+            birak fn_mod
+            birak fn_yaprak
+            birak yeni_irs
         son
-        fg = fg.sonraki
+        fg = cg.fonklar
+        dongu
+            eger fg == bos
+                kir
+            son
+            eger fg.ir_func != bos
+                eger fonk_ir_derle(cg, fg) == 0
+                    dondur 0
+                son
+            son
+            fg = fg.sonraki
+        son
+    yoksa
+        fg2: *FonkBilgi = cg.fonklar
+        dongu
+            eger fg2 == bos
+                kir
+            son
+            eger fonk_uret(cg, fg2) == 0
+                dondur 0
+            son
+            fg2 = fg2.sonraki
+        son
     son
 
     runtime_uret(cg, ana_fn)

@@ -20,7 +20,7 @@ fail() { echo "FAIL [$1]: $2"; FAIL=$((FAIL + 1)); }
 run_reg() {
   local name="$1"
   local expected_rc="$2"
-  local src="${KOK}/${name}.zr"
+  local src="${KOK}/tests/${name}.zr"
   local out="${TDIR}/${name}"
 
   if [[ ! -f "$src" ]]; then
@@ -75,7 +75,7 @@ run_mod_neg() {
 echo "=== Zera Test Paketi ($ZERA_BIN) ==="
 
 echo "--- 1) Regresyon testleri ---"
-if "$ZERA_BIN" "${KOK}/test_codegen.zr" -o "${TDIR}/test_codegen" >/dev/null 2>&1 \
+if "$ZERA_BIN" "${KOK}/tests/test_codegen.zr" -o "${TDIR}/test_codegen" >/dev/null 2>&1 \
   && "${TDIR}/test_codegen" >/dev/null 2>&1; then
   if [[ -x /tmp/zera_cg_test ]]; then
     /tmp/zera_cg_test >/dev/null 2>&1
@@ -787,6 +787,13 @@ Z
     fail "$rname" "$rmod modunda derleme hatasi: $(head -n 1 "$CTFE_DIR/${rname}.err")"
   fi
 done
+
+run_reg "test_pool_b" 0
+run_reg "test_byte_dogrula" 0
+run_reg "test_kucuk_secim" 184
+run_reg "test_satic" 0
+
+run_reg "test_debug_dogrula" 0
 
 echo "=== OZET: PASS=$PASS FAIL=$FAIL ==="
 [[ "$FAIL" -eq 0 ]]

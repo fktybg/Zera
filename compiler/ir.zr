@@ -1,0 +1,3972 @@
+-- compiler/ir.zr — Zera Linear Scan IR (3-adresli IR, temel optimizasyonlar, yazmac tahsisi, x86-64 kod uretimi)
+
+ekle "core/memory"
+ekle "compiler/enc"
+
+umumi kume IrOp
+    IR_NOP = 0
+    IR_LABEL = 1
+    IR_MOV = 2
+    IR_MOVI = 3
+    IR_ADD = 4
+    IR_SUB = 5
+    IR_MUL = 6
+    IR_ADDI = 7
+    IR_MULI = 8
+    IR_AND = 9
+    IR_OR = 10
+    IR_XOR = 11
+    IR_ANDI = 12
+    IR_SHL = 13
+    IR_SHR = 14
+    IR_SAR = 15
+    IR_SHLI = 16
+    IR_SHRI = 17
+    IR_SARI = 18
+    IR_SDIV = 19
+    IR_UDIV = 20
+    IR_SMOD = 21
+    IR_UMOD = 22
+    IR_NEG = 23
+    IR_NOT = 24
+    IR_LNOT = 25
+    IR_ZEXT = 26
+    IR_CMP_SET = 27
+    IR_LOAD = 28
+    IR_STORE = 29
+    IR_LOAD_SIB = 30
+    IR_STORE_SIB = 31
+    IR_LEA_SIB = 32
+    IR_ADD_MEM_SIB = 33
+    IR_LOAD_GLOBAL = 34
+    IR_LEA_REL = 35
+    IR_LEA_STACK = 36
+    IR_LOAD_STACK = 37
+    IR_STORE_STACK = 38
+    IR_JMP = 39
+    IR_JZ = 40
+    IR_JNZ = 41
+    IR_JCC = 42
+    IR_JCCI = 43
+    IR_PARAM = 44
+    IR_ARG = 45
+    IR_CALL = 46
+    IR_SYSCALL = 47
+    IR_RET = 48
+    IR_CMOVCC = 49
+son
+
+umumi yapi IrInst
+    op: b8
+    bayt: b8
+    extra: b8
+    fix_tur: b8
+    dst: b32
+    dst2: b32
+    s1: b32
+    s2: b32
+    s3: b32
+    _pad: b32
+    imm: b64
+    off: b64
+    fix_ptr: b64
+    fix_off: b64
+son
+
+umumi yapi IrFixup
+    tur: b8
+    rel_off: b64
+    hedef_ptr: b64
+    data_off: b64
+    sonraki: *IrFixup
+son
+
+yapi IrVReg
+    start: b64
+    end: b64
+    phys: b8
+    crosses_call: b8
+    valid: b8
+    _pad: b8
+    spill_off: b64
+son
+
+yapi IrLoop
+    bas: b32
+    son_i: b32
+son
+
+umumi yapi IrFunc
+    insts: *IrInst
+    inst_say: b64
+    inst_kap: b64
+    vreg_say: b64
+    lbl_say: b64
+    stack_bytes: b64
+    fixuplar: *IrFixup
+    vregs: *IrVReg
+    vreg_kap: b64
+    push_mask: b8
+    push_cnt: b8
+    frame_sz: b64
+    slot_base: b64
+    hata: b32
+son
+
+fonk b64 ir_hizala(v: b64, h: b64)
+    eger u(h) <= 1
+        dondur v
+    son
+    r: b64 = u(v) ; u(h)
+    eger r == 0
+        dondur v
+    son
+    dondur v + (h - r)
+son
+
+fonk b32 i32_sigar(v: b64)
+    eger i(v) >= -2147483648 ve i(v) <= 2147483647
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 i8_sigar(v: b64)
+    eger i(v) >= -128 ve i(v) <= 127
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b8 pool_a_reg(idx: b64)
+    eger idx == 0
+        dondur enc.Kayit.RBX
+    son
+    eger idx == 1
+        dondur enc.Kayit.R12
+    son
+    eger idx == 2
+        dondur enc.Kayit.R13
+    son
+    eger idx == 3
+        dondur enc.Kayit.R14
+    son
+    dondur enc.Kayit.R15
+son
+
+fonk b8 pool_b_reg(idx: b64)
+    eger idx == 0
+        dondur enc.Kayit.RDI
+    son
+    eger idx == 1
+        dondur enc.Kayit.RSI
+    son
+    eger idx == 2
+        dondur enc.Kayit.R8
+    son
+    dondur enc.Kayit.R9
+son
+
+fonk b8 sysv_arg_reg(idx: b64)
+    eger idx == 0
+        dondur enc.Kayit.RDI
+    son
+    eger idx == 1
+        dondur enc.Kayit.RSI
+    son
+    eger idx == 2
+        dondur enc.Kayit.RDX
+    son
+    eger idx == 3
+        dondur enc.Kayit.RCX
+    son
+    eger idx == 4
+        dondur enc.Kayit.R8
+    son
+    dondur enc.Kayit.R9
+son
+
+fonk b8 sys_arg_reg(idx: b64)
+    eger idx == 0
+        dondur enc.Kayit.RAX
+    son
+    eger idx == 1
+        dondur enc.Kayit.RDI
+    son
+    eger idx == 2
+        dondur enc.Kayit.RSI
+    son
+    eger idx == 3
+        dondur enc.Kayit.RDX
+    son
+    eger idx == 4
+        dondur enc.Kayit.R10
+    son
+    eger idx == 5
+        dondur enc.Kayit.R8
+    son
+    dondur enc.Kayit.R9
+son
+
+fonk *IrInst ir_al(f: *IrFunc, idx: b64)
+    dondur *IrInst(be(f.insts, idx * boyut(IrInst)))
+son
+
+fonk b32 ir_inst_sifirla(it: *IrInst)
+    it.op = 0
+    it.bayt = 8
+    it.extra = 0
+    it.fix_tur = 0
+    it.dst = 0
+    it.dst2 = 0
+    it.s1 = 0
+    it.s2 = 0
+    it.s3 = 0
+    it._pad = 0
+    it.imm = 0
+    it.off = 0
+    it.fix_ptr = 0
+    it.fix_off = 0
+    dondur 0
+son
+
+umumi fonk *IrFunc ir_olustur()
+    f: *IrFunc = yeni IrFunc
+    f.inst_kap = 256
+    f.insts = yeni IrInst[256]
+    f.inst_say = 0
+    f.vreg_say = 1
+    f.lbl_say = 0
+    f.stack_bytes = 0
+    f.fixuplar = bos
+    f.vregs = bos
+    f.vreg_kap = 0
+    f.push_mask = 0
+    f.push_cnt = 0
+    f.frame_sz = 0
+    f.slot_base = 0
+    f.hata = 0
+    dondur f
+son
+
+umumi fonk b32 ir_sil(f: *IrFunc)
+    eger f == bos
+        dondur 0
+    son
+    fx: *IrFixup = f.fixuplar
+    dongu
+        eger fx == bos
+            kir
+        son
+        nx: *IrFixup = fx.sonraki
+        birak fx
+        fx = nx
+    son
+    eger f.insts != bos
+        birak f.insts
+    son
+    eger f.vregs != bos
+        birak f.vregs
+    son
+    birak f
+    dondur 0
+son
+
+umumi fonk b32 ir_vreg_yeni(f: *IrFunc)
+    v: b32 = b32(f.vreg_say)
+    f.vreg_say = f.vreg_say + 1
+    dondur v
+son
+
+umumi fonk b64 ir_etiket_yeni(f: *IrFunc)
+    id: b64 = f.lbl_say
+    f.lbl_say = f.lbl_say + 1
+    dondur id
+son
+
+umumi fonk b64 ir_slot_ayir(f: *IrFunc, sz: b64, hiza: b64)
+    a: b64 = hiza
+    eger u(a) < 8
+        a = 8
+    son
+    f.stack_bytes = ir_hizala(f.stack_bytes + sz, a)
+    dondur f.stack_bytes
+son
+
+umumi fonk *IrInst ir_ekle(f: *IrFunc, op: b8)
+    eger u(f.inst_say) >= u(f.inst_kap)
+        ykap: b64 = f.inst_kap * 2
+        yb: *IrInst = yeni IrInst[ykap]
+        memory.kop(yb, f.insts, f.inst_say * boyut(IrInst))
+        birak f.insts
+        f.insts = yb
+        f.inst_kap = ykap
+    son
+    it: *IrInst = ir_al(f, f.inst_say)
+    f.inst_say = f.inst_say + 1
+    ir_inst_sifirla(it)
+    it.op = op
+    dondur it
+son
+
+umumi fonk b32 ir_emit_label(f: *IrFunc, lbl_id: b64)
+    it: *IrInst = ir_ekle(f, IrOp.IR_LABEL)
+    it.imm = lbl_id
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_mov(f: *IrFunc, dst: b32, s1: b32)
+    it: *IrInst = ir_ekle(f, IrOp.IR_MOV)
+    it.dst = dst
+    it.s1 = s1
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_movi(f: *IrFunc, dst: b32, imm: b64)
+    it: *IrInst = ir_ekle(f, IrOp.IR_MOVI)
+    it.dst = dst
+    it.imm = imm
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_bin(f: *IrFunc, op: b8, dst: b32, s1: b32, s2: b32)
+    it: *IrInst = ir_ekle(f, op)
+    it.dst = dst
+    it.s1 = s1
+    it.s2 = s2
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_bini(f: *IrFunc, op: b8, dst: b32, s1: b32, imm: b64)
+    it: *IrInst = ir_ekle(f, op)
+    it.dst = dst
+    it.s1 = s1
+    it.imm = imm
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_un(f: *IrFunc, op: b8, dst: b32, s1: b32, bayt: b8)
+    it: *IrInst = ir_ekle(f, op)
+    it.dst = dst
+    it.s1 = s1
+    it.bayt = bayt
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_cmp_set(f: *IrFunc, dst: b32, s1: b32, s2: b32, set_opc: b8)
+    it: *IrInst = ir_ekle(f, IrOp.IR_CMP_SET)
+    it.dst = dst
+    it.s1 = s1
+    it.s2 = s2
+    it.extra = set_opc
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_load(f: *IrFunc, dst: b32, base: b32, off: b64, bayt: b8)
+    it: *IrInst = ir_ekle(f, IrOp.IR_LOAD)
+    it.dst = dst
+    it.s1 = base
+    it.off = off
+    it.bayt = bayt
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_store(f: *IrFunc, base: b32, off: b64, val: b32, bayt: b8)
+    it: *IrInst = ir_ekle(f, IrOp.IR_STORE)
+    it.s1 = base
+    it.s2 = val
+    it.off = off
+    it.bayt = bayt
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_lea_rel(f: *IrFunc, dst: b32, fix_tur: b8, fix_ptr: b64, fix_off: b64)
+    it: *IrInst = ir_ekle(f, IrOp.IR_LEA_REL)
+    it.dst = dst
+    it.fix_tur = fix_tur
+    it.fix_ptr = fix_ptr
+    it.fix_off = fix_off
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_load_global(f: *IrFunc, dst: b32, fix_off: b64, bayt: b8)
+    it: *IrInst = ir_ekle(f, IrOp.IR_LOAD_GLOBAL)
+    it.dst = dst
+    it.bayt = bayt
+    it.fix_tur = 3
+    it.fix_off = fix_off
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_lea_stack(f: *IrFunc, dst: b32, slot_off: b64)
+    it: *IrInst = ir_ekle(f, IrOp.IR_LEA_STACK)
+    it.dst = dst
+    it.off = slot_off
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_load_stack(f: *IrFunc, dst: b32, slot_off: b64, bayt: b8)
+    it: *IrInst = ir_ekle(f, IrOp.IR_LOAD_STACK)
+    it.dst = dst
+    it.off = slot_off
+    it.bayt = bayt
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_store_stack(f: *IrFunc, slot_off: b64, val: b32, bayt: b8)
+    it: *IrInst = ir_ekle(f, IrOp.IR_STORE_STACK)
+    it.s1 = val
+    it.off = slot_off
+    it.bayt = bayt
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_jmp(f: *IrFunc, lbl_id: b64)
+    it: *IrInst = ir_ekle(f, IrOp.IR_JMP)
+    it.imm = lbl_id
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_jcond(f: *IrFunc, op: b8, s1: b32, lbl_id: b64)
+    it: *IrInst = ir_ekle(f, op)
+    it.s1 = s1
+    it.imm = lbl_id
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_param(f: *IrFunc, dst: b32, idx: b8)
+    it: *IrInst = ir_ekle(f, IrOp.IR_PARAM)
+    it.dst = dst
+    it.extra = idx
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_arg(f: *IrFunc, idx: b8, val: b32)
+    it: *IrInst = ir_ekle(f, IrOp.IR_ARG)
+    it.extra = idx
+    it.s1 = val
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_call(f: *IrFunc, dst: b32, dst2: b32, fix_ptr: b64, fn_vreg: b32, arg_cnt: b64, dual: b8)
+    it: *IrInst = ir_ekle(f, IrOp.IR_CALL)
+    it.dst = dst
+    it.dst2 = dst2
+    it.fix_ptr = fix_ptr
+    it.s1 = fn_vreg
+    it.imm = arg_cnt
+    it.extra = dual
+    it.fix_tur = 1
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_syscall(f: *IrFunc, dst: b32, arg_cnt: b64)
+    it: *IrInst = ir_ekle(f, IrOp.IR_SYSCALL)
+    it.dst = dst
+    it.imm = arg_cnt
+    dondur 0
+son
+
+umumi fonk b32 ir_emit_ret(f: *IrFunc, s1: b32, s2: b32, dual: b8)
+    it: *IrInst = ir_ekle(f, IrOp.IR_RET)
+    it.s1 = s1
+    it.s2 = s2
+    it.extra = dual
+    dondur 0
+son
+
+fonk b32 ir_fix_ekle(f: *IrFunc, tur: b8, rel_off: b64, hedef_ptr: b64, data_off: b64)
+    fx: *IrFixup = yeni IrFixup
+    fx.tur = tur
+    fx.rel_off = rel_off
+    fx.hedef_ptr = hedef_ptr
+    fx.data_off = data_off
+    fx.sonraki = f.fixuplar
+    f.fixuplar = fx
+    dondur 0
+son
+
+-- ---------------- IR Yardimci Analizler ----------------
+
+fonk b32 op_bariyer_mi(op: b8)
+    eger op == IrOp.IR_LABEL veya op == IrOp.IR_JMP veya op == IrOp.IR_JZ veya op == IrOp.IR_JNZ
+        dondur 1
+    son
+    eger op == IrOp.IR_JCC veya op == IrOp.IR_JCCI veya op == IrOp.IR_CALL veya op == IrOp.IR_SYSCALL veya op == IrOp.IR_RET
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 op_saf_mi(op: b8)
+    eger op == IrOp.IR_MOV veya op == IrOp.IR_MOVI
+        dondur 1
+    son
+    eger op == IrOp.IR_ADD veya op == IrOp.IR_SUB veya op == IrOp.IR_MUL veya op == IrOp.IR_ADDI veya op == IrOp.IR_MULI
+        dondur 1
+    son
+    eger op == IrOp.IR_AND veya op == IrOp.IR_OR veya op == IrOp.IR_XOR veya op == IrOp.IR_ANDI
+        dondur 1
+    son
+    eger op == IrOp.IR_SHL veya op == IrOp.IR_SHR veya op == IrOp.IR_SAR
+        dondur 1
+    son
+    eger op == IrOp.IR_SHLI veya op == IrOp.IR_SHRI veya op == IrOp.IR_SARI
+        dondur 1
+    son
+    eger op == IrOp.IR_NEG veya op == IrOp.IR_NOT veya op == IrOp.IR_LNOT veya op == IrOp.IR_ZEXT
+        dondur 1
+    son
+    eger op == IrOp.IR_CMP_SET veya op == IrOp.IR_LEA_SIB veya op == IrOp.IR_LEA_REL veya op == IrOp.IR_LEA_STACK
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 op_hoist_uygun_mu(op: b8)
+    eger op == IrOp.IR_MOVI veya op == IrOp.IR_ADDI veya op == IrOp.IR_MULI
+        dondur 1
+    son
+    eger op == IrOp.IR_SHLI veya op == IrOp.IR_SHRI veya op == IrOp.IR_SARI
+        dondur 1
+    son
+    eger op == IrOp.IR_ADD veya op == IrOp.IR_SUB veya op == IrOp.IR_MUL
+        dondur 1
+    son
+    eger op == IrOp.IR_AND veya op == IrOp.IR_OR veya op == IrOp.IR_XOR veya op == IrOp.IR_ANDI
+        dondur 1
+    son
+    eger op == IrOp.IR_LEA_SIB veya op == IrOp.IR_LEA_REL
+        dondur 1
+    son
+    dondur 0
+son
+
+fonk b32 op_dst_var_mi(it: *IrInst)
+    op: b8 = it.op
+    eger op == IrOp.IR_NOP veya op == IrOp.IR_LABEL veya op == IrOp.IR_STORE veya op == IrOp.IR_STORE_SIB
+        dondur 0
+    son
+    eger op == IrOp.IR_ADD_MEM_SIB veya op == IrOp.IR_STORE_STACK
+        dondur 0
+    son
+    eger op == IrOp.IR_JMP veya op == IrOp.IR_JZ veya op == IrOp.IR_JNZ veya op == IrOp.IR_JCC veya op == IrOp.IR_JCCI
+        dondur 0
+    son
+    eger op == IrOp.IR_ARG veya op == IrOp.IR_RET
+        dondur 0
+    son
+    dondur 1
+son
+
+fonk b32 op_scale_shift(imm: b64)
+    eger imm == 1
+        dondur 0
+    son
+    eger imm == 2
+        dondur 1
+    son
+    eger imm == 4
+        dondur 2
+    son
+    eger imm == 8
+        dondur 3
+    son
+    eger imm == 16
+        dondur 4
+    son
+    eger imm == 32
+        dondur 5
+    son
+    eger imm == 64
+        dondur 6
+    son
+    eger imm == 128
+        dondur 7
+    son
+    eger imm == 256
+        dondur 8
+    son
+    eger imm == 512
+        dondur 9
+    son
+    eger imm == 1024
+        dondur 10
+    son
+    dondur 255
+son
+
+fonk b32 sifir_b64_dizi(p: *b64, n: b64)
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(n)
+            kir
+        son
+        p[k] = 0
+        k = k + 1
+    son
+    dondur 0
+son
+
+fonk b32 sifir_b8_dizi(p: *b8, n: b64)
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(n)
+            kir
+        son
+        p[k] = 0
+        k = k + 1
+    son
+    dondur 0
+son
+
+fonk b32 sifir_b32_dizi(p: *b32, n: b64)
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(n)
+            kir
+        son
+        p[k] = 0
+        k = k + 1
+    son
+    dondur 0
+son
+
+fonk b32 kullanim_say(f: *IrFunc, uses: *b32)
+    sifir_b32_dizi(uses, f.vreg_say)
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(f.inst_say)
+            kir
+        son
+        it: *IrInst = ir_al(f, k)
+        eger it.op != IrOp.IR_NOP
+            eger it.s1 != 0
+                uses[it.s1] = uses[it.s1] + 1
+            son
+            eger it.s2 != 0
+                uses[it.s2] = uses[it.s2] + 1
+            son
+            eger it.s3 != 0
+                uses[it.s3] = uses[it.s3] + 1
+            son
+            eger it.op == IrOp.IR_CMOVCC ve it.dst != 0
+                uses[it.dst] = uses[it.dst] + 1
+            son
+        son
+        k = k + 1
+    son
+    dondur 0
+son
+
+fonk b32 def_bilgi_hesapla(f: *IrFunc, def_cnt: *b32, def_pos: *b64)
+    sifir_b32_dizi(def_cnt, f.vreg_say)
+    k0: b64 = 0
+    dongu
+        eger u(k0) >= u(f.vreg_say)
+            kir
+        son
+        def_pos[k0] = 0 - 1
+        k0 = k0 + 1
+    son
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(f.inst_say)
+            kir
+        son
+        it: *IrInst = ir_al(f, k)
+        eger it.op != IrOp.IR_NOP ve op_dst_var_mi(it) == 1
+            eger it.dst != 0
+                def_cnt[it.dst] = def_cnt[it.dst] + 1
+                def_pos[it.dst] = k
+            son
+            eger it.dst2 != 0
+                def_cnt[it.dst2] = def_cnt[it.dst2] + 1
+                def_pos[it.dst2] = k
+            son
+        son
+        k = k + 1
+    son
+    dondur 0
+son
+
+fonk b64 dongu_tara(f: *IrFunc, loops: *IrLoop, max_loop: b64)
+    eger f.lbl_say == 0
+        dondur 0
+    son
+    lpos: *b64 = yeni b64[f.lbl_say]
+    k0: b64 = 0
+    dongu
+        eger u(k0) >= u(f.lbl_say)
+            kir
+        son
+        lpos[k0] = 0 - 1
+        k0 = k0 + 1
+    son
+    i0: b64 = 0
+    dongu
+        eger u(i0) >= u(f.inst_say)
+            kir
+        son
+        it0: *IrInst = ir_al(f, i0)
+        eger it0.op == IrOp.IR_LABEL
+            lpos[it0.imm] = i0
+        son
+        i0 = i0 + 1
+    son
+
+    lsay: b64 = 0
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(f.inst_say)
+            kir
+        son
+        it: *IrInst = ir_al(f, k)
+        op: b8 = it.op
+        eger op == IrOp.IR_JMP veya op == IrOp.IR_JZ veya op == IrOp.IR_JNZ veya op == IrOp.IR_JCC veya op == IrOp.IR_JCCI
+            lp: b64 = lpos[it.imm]
+            eger i(lp) >= 0 ve u(lp) < u(k)
+                bulundu: b32 = 0
+                m: b64 = 0
+                dongu
+                    eger u(m) >= u(lsay)
+                        kir
+                    son
+                    lm: *IrLoop = *IrLoop(be(loops, m * boyut(IrLoop)))
+                    eger u(lm.bas) == u(lp)
+                        eger u(k) > u(lm.son_i)
+                            lm.son_i = b32(k)
+                        son
+                        bulundu = 1
+                        kir
+                    son
+                    m = m + 1
+                son
+                eger bulundu == 0 ve u(lsay) < u(max_loop)
+                    ln: *IrLoop = *IrLoop(be(loops, lsay * boyut(IrLoop)))
+                    ln.bas = b32(lp)
+                    ln.son_i = b32(k)
+                    lsay = lsay + 1
+                son
+            son
+        son
+        k = k + 1
+    son
+    birak lpos
+    dondur lsay
+son
+
+-- ---------------- IR Optimizasyon Gecisleri ----------------
+
+-- Gecis 1: Yerel sabit katlama, kuvvet indirgeme, kopya yayilimi
+fonk b32 iki_kuvvet_us(v: b64)
+    eger v == 0 veya (v @ (v - 1)) != 0
+        dondur 255
+    son
+    us: b32 = 0
+    t: b64 = v
+    dongu
+        eger u(t) <= 1
+            kir
+        son
+        t = u(t) \\ 1
+        us = us + 1
+    son
+    dondur us
+son
+
+fonk b32 opt_const_ve_copy(f: *IrFunc)
+    vn: b64 = f.vreg_say
+    c_gen: *b32 = yeni b32[vn]
+    c_val: *b64 = yeni b64[vn]
+    cp_to: *b32 = yeni b32[vn]
+    cp_gen: *b32 = yeni b32[vn]
+    cp_src_ver: *b32 = yeni b32[vn]
+    def_ver: *b32 = yeni b32[vn]
+    sifir_b32_dizi(c_gen, vn)
+    sifir_b64_dizi(c_val, vn)
+    sifir_b32_dizi(cp_to, vn)
+    sifir_b32_dizi(cp_gen, vn)
+    sifir_b32_dizi(cp_src_ver, vn)
+    sifir_b32_dizi(def_ver, vn)
+    gen: b32 = 1
+
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(f.inst_say)
+            kir
+        son
+        it: *IrInst = ir_al(f, k)
+        op: b8 = it.op
+        eger op == IrOp.IR_NOP
+            k = k + 1
+            devam
+        son
+        eger op_bariyer_mi(op) == 1
+            -- Kopyalari bariyerden once uygula (def_ver ile gecersiz kopyayi ele)
+            eger it.s1 != 0 ve cp_gen[it.s1] == gen
+                t1b: b32 = cp_to[it.s1]
+                eger t1b != 0 ve cp_src_ver[it.s1] == def_ver[t1b]
+                    it.s1 = t1b
+                yoksa
+                    cp_gen[it.s1] = 0
+                son
+            son
+            eger it.s2 != 0 ve cp_gen[it.s2] == gen
+                t2b: b32 = cp_to[it.s2]
+                eger t2b != 0 ve cp_src_ver[it.s2] == def_ver[t2b]
+                    it.s2 = t2b
+                yoksa
+                    cp_gen[it.s2] = 0
+                son
+            son
+            eger it.s3 != 0 ve cp_gen[it.s3] == gen
+                t3b: b32 = cp_to[it.s3]
+                eger t3b != 0 ve cp_src_ver[it.s3] == def_ver[t3b]
+                    it.s3 = t3b
+                yoksa
+                    cp_gen[it.s3] = 0
+                son
+            son
+            gen = gen + 1
+            eger gen == 0
+                sifir_b32_dizi(c_gen, vn)
+                sifir_b32_dizi(cp_gen, vn)
+                gen = 1
+            son
+            k = k + 1
+            devam
+        son
+
+        -- Kaynaklarda kopya yayilimi
+        eger it.s1 != 0 ve cp_gen[it.s1] == gen
+            t1: b32 = cp_to[it.s1]
+            eger t1 != 0 ve cp_src_ver[it.s1] == def_ver[t1]
+                it.s1 = t1
+            yoksa
+                cp_gen[it.s1] = 0
+            son
+        son
+        eger it.s2 != 0 ve cp_gen[it.s2] == gen
+            t2: b32 = cp_to[it.s2]
+            eger t2 != 0 ve cp_src_ver[it.s2] == def_ver[t2]
+                it.s2 = t2
+            yoksa
+                cp_gen[it.s2] = 0
+            son
+        son
+        eger it.s3 != 0 ve cp_gen[it.s3] == gen
+            t3: b32 = cp_to[it.s3]
+            eger t3 != 0 ve cp_src_ver[it.s3] == def_ver[t3]
+                it.s3 = t3
+            yoksa
+                cp_gen[it.s3] = 0
+            son
+        son
+
+        -- Sabit katlama ve kuvvet indirgeme
+        s1_c: b8 = 0
+        s1_v: b64 = 0
+        eger it.s1 != 0 ve c_gen[it.s1] == gen
+            s1_c = 1
+            s1_v = c_val[it.s1]
+        son
+        s2_c: b8 = 0
+        s2_v: b64 = 0
+        eger it.s2 != 0 ve c_gen[it.s2] == gen
+            s2_c = 1
+            s2_v = c_val[it.s2]
+        son
+
+        eger op == IrOp.IR_MOV ve s1_c == 1
+            it.op = IrOp.IR_MOVI
+            it.s1 = 0
+            it.imm = s1_v
+            op = IrOp.IR_MOVI
+        son
+        eger op == IrOp.IR_ADD
+            eger s1_c == 1 ve s2_c == 1
+                it.op = IrOp.IR_MOVI
+                it.s1 = 0
+                it.s2 = 0
+                it.imm = s1_v + s2_v
+                op = IrOp.IR_MOVI
+            yoksa
+                eger s2_c == 1 ve i32_sigar(s2_v) == 1
+                    eger s2_v == 0
+                        it.op = IrOp.IR_MOV
+                        it.s2 = 0
+                        op = IrOp.IR_MOV
+                    yoksa
+                        it.op = IrOp.IR_ADDI
+                        it.s2 = 0
+                        it.imm = s2_v
+                        op = IrOp.IR_ADDI
+                    son
+                yoksa
+                    eger s1_c == 1 ve i32_sigar(s1_v) == 1
+                        eger s1_v == 0
+                            it.op = IrOp.IR_MOV
+                            it.s1 = it.s2
+                            it.s2 = 0
+                            op = IrOp.IR_MOV
+                        yoksa
+                            it.op = IrOp.IR_ADDI
+                            it.s1 = it.s2
+                            it.s2 = 0
+                            it.imm = s1_v
+                            op = IrOp.IR_ADDI
+                        son
+                    son
+                son
+            son
+        son
+        eger op == IrOp.IR_SUB
+            eger s1_c == 1 ve s2_c == 1
+                it.op = IrOp.IR_MOVI
+                it.s1 = 0
+                it.s2 = 0
+                it.imm = s1_v - s2_v
+                op = IrOp.IR_MOVI
+            yoksa
+                eger s2_c == 1 ve i32_sigar(0 - s2_v) == 1
+                    eger s2_v == 0
+                        it.op = IrOp.IR_MOV
+                        it.s2 = 0
+                        op = IrOp.IR_MOV
+                    yoksa
+                        it.op = IrOp.IR_ADDI
+                        it.s2 = 0
+                        it.imm = 0 - s2_v
+                        op = IrOp.IR_ADDI
+                    son
+                son
+            son
+        son
+        eger op == IrOp.IR_MUL
+            eger s1_c == 1 ve s2_c == 1
+                it.op = IrOp.IR_MOVI
+                it.s1 = 0
+                it.s2 = 0
+                it.imm = s1_v * s2_v
+                op = IrOp.IR_MOVI
+            yoksa
+                eger s2_c == 1
+                    eger s2_v == 0
+                        it.op = IrOp.IR_MOVI
+                        it.s1 = 0
+                        it.s2 = 0
+                        it.imm = 0
+                        op = IrOp.IR_MOVI
+                    yoksa
+                        eger s2_v == 1
+                            it.op = IrOp.IR_MOV
+                            it.s2 = 0
+                            op = IrOp.IR_MOV
+                        yoksa
+                            sh: b32 = op_scale_shift(s2_v)
+                            eger sh != 255
+                                it.op = IrOp.IR_SHLI
+                                it.s2 = 0
+                                it.imm = u(sh)
+                                op = IrOp.IR_SHLI
+                            yoksa
+                                eger i32_sigar(s2_v) == 1
+                                    it.op = IrOp.IR_MULI
+                                    it.s2 = 0
+                                    it.imm = s2_v
+                                    op = IrOp.IR_MULI
+                                son
+                            son
+                        son
+                    son
+                yoksa
+                    eger s1_c == 1
+                        eger s1_v == 0
+                            it.op = IrOp.IR_MOVI
+                            it.s1 = 0
+                            it.s2 = 0
+                            it.imm = 0
+                            op = IrOp.IR_MOVI
+                        yoksa
+                            eger s1_v == 1
+                                it.op = IrOp.IR_MOV
+                                it.s1 = it.s2
+                                it.s2 = 0
+                                op = IrOp.IR_MOV
+                            yoksa
+                                sh2: b32 = op_scale_shift(s1_v)
+                                eger sh2 != 255
+                                    it.op = IrOp.IR_SHLI
+                                    it.s1 = it.s2
+                                    it.s2 = 0
+                                    it.imm = u(sh2)
+                                    op = IrOp.IR_SHLI
+                                yoksa
+                                    eger i32_sigar(s1_v) == 1
+                                        it.op = IrOp.IR_MULI
+                                        it.s1 = it.s2
+                                        it.s2 = 0
+                                        it.imm = s1_v
+                                        op = IrOp.IR_MULI
+                                    son
+                                son
+                            son
+                        son
+                    son
+                son
+            son
+        son
+        eger op == IrOp.IR_AND
+            eger s1_c == 1 ve s2_c == 1
+                it.op = IrOp.IR_MOVI
+                it.s1 = 0
+                it.s2 = 0
+                it.imm = s1_v @ s2_v
+                op = IrOp.IR_MOVI
+            yoksa
+                eger s2_c == 1 ve i32_sigar(s2_v) == 1
+                    it.op = IrOp.IR_ANDI
+                    it.s2 = 0
+                    it.imm = s2_v
+                    op = IrOp.IR_ANDI
+                son
+            son
+        son
+        eger op == IrOp.IR_OR ve s1_c == 1 ve s2_c == 1
+            it.op = IrOp.IR_MOVI
+            it.s1 = 0
+            it.s2 = 0
+            it.imm = s1_v \ s2_v
+            op = IrOp.IR_MOVI
+        son
+        eger op == IrOp.IR_XOR ve s1_c == 1 ve s2_c == 1
+            it.op = IrOp.IR_MOVI
+            it.s1 = 0
+            it.s2 = 0
+            it.imm = s1_v # s2_v
+            op = IrOp.IR_MOVI
+        son
+        eger op == IrOp.IR_SHL
+            eger s1_c == 1 ve s2_c == 1
+                it.op = IrOp.IR_MOVI
+                it.s1 = 0
+                it.s2 = 0
+                it.imm = s1_v // (s2_v @ 63)
+                op = IrOp.IR_MOVI
+            yoksa
+                eger s2_c == 1
+                    it.op = IrOp.IR_SHLI
+                    it.s2 = 0
+                    it.imm = s2_v @ 63
+                    op = IrOp.IR_SHLI
+                son
+            son
+        son
+        eger op == IrOp.IR_SHR
+            eger s1_c == 1 ve s2_c == 1
+                it.op = IrOp.IR_MOVI
+                it.s1 = 0
+                it.s2 = 0
+                it.imm = u(s1_v) \\ (s2_v @ 63)
+                op = IrOp.IR_MOVI
+            yoksa
+                eger s2_c == 1
+                    it.op = IrOp.IR_SHRI
+                    it.s2 = 0
+                    it.imm = s2_v @ 63
+                    op = IrOp.IR_SHRI
+                son
+            son
+        son
+        eger op == IrOp.IR_SAR
+            eger s1_c == 1 ve s2_c == 1
+                it.op = IrOp.IR_MOVI
+                it.s1 = 0
+                it.s2 = 0
+                it.imm = i(s1_v) \\ (s2_v @ 63)
+                op = IrOp.IR_MOVI
+            yoksa
+                eger s2_c == 1
+                    it.op = IrOp.IR_SARI
+                    it.s2 = 0
+                    it.imm = s2_v @ 63
+                    op = IrOp.IR_SARI
+                son
+            son
+        son
+        eger op == IrOp.IR_UDIV
+            eger s1_c == 1 ve s2_c == 1 ve s2_v != 0
+                it.op = IrOp.IR_MOVI
+                it.s1 = 0
+                it.s2 = 0
+                it.imm = u(s1_v) / u(s2_v)
+                op = IrOp.IR_MOVI
+            yoksa
+                eger s2_c == 1 ve s2_v != 0
+                    du: b32 = iki_kuvvet_us(s2_v)
+                    eger du == 0
+                        it.op = IrOp.IR_MOV
+                        it.s2 = 0
+                        op = IrOp.IR_MOV
+                    yoksa
+                        eger du != 255
+                            it.op = IrOp.IR_SHRI
+                            it.s2 = 0
+                            it.imm = u(du)
+                            op = IrOp.IR_SHRI
+                        son
+                    son
+                son
+            son
+        son
+        eger op == IrOp.IR_UMOD
+            eger s1_c == 1 ve s2_c == 1 ve s2_v != 0
+                it.op = IrOp.IR_MOVI
+                it.s1 = 0
+                it.s2 = 0
+                it.imm = u(s1_v) ; u(s2_v)
+                op = IrOp.IR_MOVI
+            yoksa
+                eger s2_c == 1 ve s2_v != 0
+                    mu: b32 = iki_kuvvet_us(s2_v)
+                    eger mu == 0
+                        it.op = IrOp.IR_MOVI
+                        it.s1 = 0
+                        it.s2 = 0
+                        it.imm = 0
+                        op = IrOp.IR_MOVI
+                    yoksa
+                        eger mu != 255 ve i32_sigar(s2_v - 1) == 1
+                            it.op = IrOp.IR_ANDI
+                            it.s2 = 0
+                            it.imm = s2_v - 1
+                            op = IrOp.IR_ANDI
+                        son
+                    son
+                son
+            son
+        son
+        eger op == IrOp.IR_ZEXT
+            eger it.bayt == 8
+                it.op = IrOp.IR_MOV
+                op = IrOp.IR_MOV
+            yoksa
+                eger s1_c == 1
+                    mv: b64 = s1_v
+                    eger it.bayt == 1
+                        mv = mv @ 255
+                    son
+                    eger it.bayt == 2
+                        mv = mv @ 65535
+                    son
+                    eger it.bayt == 4
+                        mv = mv @ 4294967295
+                    son
+                    it.op = IrOp.IR_MOVI
+                    it.s1 = 0
+                    it.imm = mv
+                    op = IrOp.IR_MOVI
+                son
+            son
+        son
+        eger op == IrOp.IR_NEG ve s1_c == 1
+            it.op = IrOp.IR_MOVI
+            it.s1 = 0
+            it.imm = 0 - s1_v
+            op = IrOp.IR_MOVI
+        son
+        eger op == IrOp.IR_NOT ve s1_c == 1
+            it.op = IrOp.IR_MOVI
+            it.s1 = 0
+            it.imm = ~s1_v
+            op = IrOp.IR_MOVI
+        son
+        eger op == IrOp.IR_MOV ve it.dst == it.s1
+            it.op = IrOp.IR_NOP
+            k = k + 1
+            devam
+        son
+
+        -- Hedef yeniden tanimlaniyor: def_ver artisi kendisine isaret eden eski kopyalari O(1) gecersiz kilar
+        eger op_dst_var_mi(it) == 1 ve it.dst != 0
+            dv: b32 = it.dst
+            def_ver[dv] = def_ver[dv] + 1
+            c_gen[dv] = 0
+            cp_gen[dv] = 0
+            eger op == IrOp.IR_MOVI
+                c_gen[dv] = gen
+                c_val[dv] = it.imm
+            son
+            eger op == IrOp.IR_MOV ve it.s1 != 0 ve it.s1 != dv
+                cp_to[dv] = it.s1
+                cp_gen[dv] = gen
+                cp_src_ver[dv] = def_ver[it.s1]
+                eger c_gen[it.s1] == gen
+                    c_gen[dv] = gen
+                    c_val[dv] = c_val[it.s1]
+                son
+            son
+        son
+        k = k + 1
+    son
+
+    birak c_gen
+    birak c_val
+    birak cp_to
+    birak cp_gen
+    birak cp_src_ver
+    birak def_ver
+    dondur 0
+son
+
+-- Gecis 2: Yerel CSE (ayni temel blokta ozdes saf hesaplamalari birlestir)
+yapi CseKayit
+    op: b8
+    bayt: b8
+    _p: b16
+    s1: b32
+    s2: b32
+    dst: b32
+    imm: b64
+son
+
+fonk b32 opt_local_cse(f: *IrFunc)
+    cap: b64 = 64
+    tab: *CseKayit = yeni CseKayit[cap]
+    say: b64 = 0
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(f.inst_say)
+            kir
+        son
+        it: *IrInst = ir_al(f, k)
+        op: b8 = it.op
+        eger op == IrOp.IR_NOP
+            k = k + 1
+            devam
+        son
+        eger op_bariyer_mi(op) == 1
+            say = 0
+            k = k + 1
+            devam
+        son
+        eger op_dst_var_mi(it) == 1 ve it.dst != 0
+            -- Once tablodan dst'ye bagimli kayitlari temizle
+            dv: b32 = it.dst
+            w: b64 = 0
+            r: b64 = 0
+            dongu
+                eger u(r) >= u(say)
+                    kir
+                son
+                er: *CseKayit = *CseKayit(be(tab, r * boyut(CseKayit)))
+                eger er.dst != dv ve er.s1 != dv ve er.s2 != dv
+                    eger w != r
+                        ew: *CseKayit = *CseKayit(be(tab, w * boyut(CseKayit)))
+                        ew.op = er.op
+                        ew.bayt = er.bayt
+                        ew.s1 = er.s1
+                        ew.s2 = er.s2
+                        ew.dst = er.dst
+                        ew.imm = er.imm
+                    son
+                    w = w + 1
+                son
+                r = r + 1
+            son
+            say = w
+
+            -- Uygun saf ops'ta eslesme ara
+            uygun: b32 = 0
+            eger op == IrOp.IR_ADD veya op == IrOp.IR_SUB veya op == IrOp.IR_MUL veya op == IrOp.IR_ADDI veya op == IrOp.IR_MULI
+                uygun = 1
+            son
+            eger op == IrOp.IR_SHLI veya op == IrOp.IR_SHRI veya op == IrOp.IR_SARI veya op == IrOp.IR_ANDI
+                uygun = 1
+            son
+            eger uygun == 1
+                m: b64 = 0
+                bul: b32 = 0
+                dongu
+                    eger u(m) >= u(say)
+                        kir
+                    son
+                    em: *CseKayit = *CseKayit(be(tab, m * boyut(CseKayit)))
+                    eger em.op == op ve em.s1 == it.s1 ve em.s2 == it.s2 ve em.imm == it.imm
+                        it.op = IrOp.IR_MOV
+                        it.s1 = em.dst
+                        it.s2 = 0
+                        it.imm = 0
+                        bul = 1
+                        kir
+                    son
+                    m = m + 1
+                son
+                eger bul == 0 ve u(say) < u(cap)
+                    en: *CseKayit = *CseKayit(be(tab, say * boyut(CseKayit)))
+                    en.op = op
+                    en.bayt = it.bayt
+                    en.s1 = it.s1
+                    en.s2 = it.s2
+                    en.dst = it.dst
+                    en.imm = it.imm
+                    say = say + 1
+                son
+            son
+        son
+        k = k + 1
+    son
+    birak tab
+    dondur 0
+son
+
+-- Gecis 3: CMP_SET + JZ/JNZ -> JCC/JCCI birlestirme + gereksiz ZEXT eleme
+fonk b32 opt_fuse_cmp_and_zext(f: *IrFunc)
+    uses: *b32 = yeni b32[f.vreg_say]
+    kullanim_say(f, uses)
+
+    k: b64 = 0
+    dongu
+        eger u(k + 1) >= u(f.inst_say)
+            kir
+        son
+        a: *IrInst = ir_al(f, k)
+        b: *IrInst = ir_al(f, k + 1)
+        eger a.op == IrOp.IR_CMP_SET ve uses[a.dst] == 1
+            eger b.op == IrOp.IR_JZ ve b.s1 == a.dst
+                jcc_op: b8 = (a.extra - 16) # 1
+                b.op = IrOp.IR_JCC
+                b.s1 = a.s1
+                b.s2 = a.s2
+                b.extra = jcc_op
+                a.op = IrOp.IR_NOP
+            son
+            eger b.op == IrOp.IR_JNZ ve b.s1 == a.dst
+                jcc_op2: b8 = a.extra - 16
+                b.op = IrOp.IR_JCC
+                b.s1 = a.s1
+                b.s2 = a.s2
+                b.extra = jcc_op2
+                a.op = IrOp.IR_NOP
+            son
+        son
+        -- ZEXT(bayt) -> STORE(bayt2 <= bayt) / STORE_SIB gereksiz maskeleme ele
+        eger a.op == IrOp.IR_ZEXT
+            eger b.op == IrOp.IR_STORE ve b.s2 == a.dst ve u(b.bayt) <= u(a.bayt)
+                b.s2 = a.s1
+            son
+            eger b.op == IrOp.IR_STORE_SIB ve b.s3 == a.dst ve u(b.bayt) <= u(a.bayt)
+                b.s3 = a.s1
+            son
+            eger b.op == IrOp.IR_ADD_MEM_SIB ve b.s3 == a.dst ve u(b.bayt) <= u(a.bayt)
+                b.s3 = a.s1
+            son
+        son
+        k = k + 1
+    son
+
+    -- JCC sag tarafi hemen onceki MOVI (i32) ise JCCI yap
+    k2: b64 = 0
+    dongu
+        eger u(k2 + 1) >= u(f.inst_say)
+            kir
+        son
+        a2: *IrInst = ir_al(f, k2)
+        b2: *IrInst = ir_al(f, k2 + 1)
+        eger a2.op == IrOp.IR_MOVI ve i32_sigar(a2.imm) == 1
+            eger b2.op == IrOp.IR_JCC ve b2.s2 == a2.dst ve b2.s1 != a2.dst
+                b2.op = IrOp.IR_JCCI
+                b2.s2 = 0
+                b2.off = a2.imm
+            son
+        son
+        k2 = k2 + 1
+    son
+
+    birak uses
+    dondur 0
+son
+
+-- Gecis 4: SIB adres katlama (LOAD/STORE [base + idx*scale + off])
+fonk b32 opt_sib_fold(f: *IrFunc)
+    vn: b64 = f.vreg_say
+    def_idx: *b64 = yeni b64[vn]
+    k0: b64 = 0
+    dongu
+        eger u(k0) >= u(vn)
+            kir
+        son
+        def_idx[k0] = 0 - 1
+        k0 = k0 + 1
+    son
+
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(f.inst_say)
+            kir
+        son
+        it: *IrInst = ir_al(f, k)
+        op: b8 = it.op
+        eger op == IrOp.IR_NOP
+            k = k + 1
+            devam
+        son
+        eger op_bariyer_mi(op) == 1
+            k1: b64 = 0
+            dongu
+                eger u(k1) >= u(vn)
+                    kir
+                son
+                def_idx[k1] = 0 - 1
+                k1 = k1 + 1
+            son
+            k = k + 1
+            devam
+        son
+
+        eger op == IrOp.IR_LOAD veya op == IrOp.IR_STORE
+            ai: b64 = def_idx[it.s1]
+            eger i(ai) >= 0
+                add_it: *IrInst = ir_al(f, ai)
+                eger add_it.op == IrOp.IR_ADD ve add_it.s1 != 0 ve add_it.s2 != 0
+                    base_v: b32 = add_it.s1
+                    idx_v: b32 = add_it.s2
+                    scale: b8 = 1
+                    base_def_pos: b64 = ai
+                    idx_def_pos: b64 = ai
+                    -- Sag taraf SHLI/MULI(2/4/8) mi?
+                    si: b64 = def_idx[idx_v]
+                    eger i(si) >= 0 ve i(si) < i(ai)
+                        sc_it: *IrInst = ir_al(f, si)
+                        eger sc_it.op == IrOp.IR_SHLI ve u(sc_it.imm) >= 1 ve u(sc_it.imm) <= 3
+                            idx_v = sc_it.s1
+                            scale = b8(1 // sc_it.imm)
+                            idx_def_pos = si
+                        yoksa
+                            eger sc_it.op == IrOp.IR_MULI
+                                eger sc_it.imm == 2 veya sc_it.imm == 4 veya sc_it.imm == 8
+                                    idx_v = sc_it.s1
+                                    scale = b8(sc_it.imm)
+                                    idx_def_pos = si
+                                son
+                            son
+                        son
+                    yoksa
+                        -- Ters sira: base olcekli mi?
+                        si2: b64 = def_idx[base_v]
+                        eger i(si2) >= 0 ve i(si2) < i(ai)
+                            sc_it2: *IrInst = ir_al(f, si2)
+                            eger sc_it2.op == IrOp.IR_SHLI ve u(sc_it2.imm) >= 1 ve u(sc_it2.imm) <= 3
+                                base_v = add_it.s2
+                                idx_v = sc_it2.s1
+                                scale = b8(1 // sc_it2.imm)
+                                idx_def_pos = si2
+                            yoksa
+                                eger sc_it2.op == IrOp.IR_MULI
+                                    eger sc_it2.imm == 2 veya sc_it2.imm == 4 veya sc_it2.imm == 8
+                                        base_v = add_it.s2
+                                        idx_v = sc_it2.s1
+                                        scale = b8(sc_it2.imm)
+                                        idx_def_pos = si2
+                                    son
+                                son
+                            son
+                        son
+                    son
+                    eger base_v != 0 ve idx_v != 0 ve i(def_idx[base_v]) < i(base_def_pos) ve i(def_idx[idx_v]) < i(idx_def_pos)
+                        eger op == IrOp.IR_LOAD
+                            it.op = IrOp.IR_LOAD_SIB
+                            it.s1 = base_v
+                            it.s2 = idx_v
+                            it.extra = scale
+                        yoksa
+                            val_v: b32 = it.s2
+                            it.op = IrOp.IR_STORE_SIB
+                            it.s1 = base_v
+                            it.s2 = idx_v
+                            it.s3 = val_v
+                            it.extra = scale
+                        son
+                    son
+                son
+            son
+        son
+
+        eger op_dst_var_mi(it) == 1 ve it.dst != 0
+            def_idx[it.dst] = k
+        son
+        k = k + 1
+    son
+    birak def_idx
+    dondur 0
+son
+
+-- Gecis 5: c[i] = c[i] + val -> IR_ADD_MEM_SIB (bayt=4/8, ayni blokta arada STORE/bariyer yok)
+fonk b32 opt_mem_alu_fuse(f: *IrFunc)
+    uses: *b32 = yeni b32[f.vreg_say]
+    kullanim_say(f, uses)
+
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(f.inst_say)
+            kir
+        son
+        st: *IrInst = ir_al(f, k)
+        eger st.op == IrOp.IR_STORE_SIB ve (st.bayt == 4 veya st.bayt == 8)
+            -- Geriye dogru max 8 komutta val = ADD(ld, x) ve ld = LOAD_SIB(ayni adres) ara
+            add_pos: b64 = 0 - 1
+            j: b64 = k
+            adim: b64 = 0
+            dongu
+                eger j == 0 veya u(adim) >= 8
+                    kir
+                son
+                j = j - 1
+                adim = adim + 1
+                ij: *IrInst = ir_al(f, j)
+                eger ij.op == IrOp.IR_NOP
+                    devam
+                son
+                eger op_bariyer_mi(ij.op) == 1 veya ij.op == IrOp.IR_STORE veya ij.op == IrOp.IR_STORE_SIB veya ij.op == IrOp.IR_ADD_MEM_SIB veya ij.op == IrOp.IR_STORE_STACK
+                    kir
+                son
+                eger ij.op == IrOp.IR_ADD ve ij.dst == st.s3 ve uses[ij.dst] == 1
+                    add_pos = j
+                    kir
+                son
+                eger op_dst_var_mi(ij) == 1 ve ij.dst == st.s3
+                    kir
+                son
+            son
+            eger i(add_pos) >= 0
+                ad: *IrInst = ir_al(f, add_pos)
+                -- ad kaynaklarindan biri ayni adresten yuklenen ld mi?
+                ld_pos: b64 = 0 - 1
+                val_v: b32 = 0
+                j2: b64 = add_pos
+                adim2: b64 = 0
+                dongu
+                    eger j2 == 0 veya u(adim2) >= 8
+                        kir
+                    son
+                    j2 = j2 - 1
+                    adim2 = adim2 + 1
+                    ij2: *IrInst = ir_al(f, j2)
+                    eger ij2.op == IrOp.IR_NOP
+                        devam
+                    son
+                    eger op_bariyer_mi(ij2.op) == 1 veya ij2.op == IrOp.IR_STORE veya ij2.op == IrOp.IR_STORE_SIB veya ij2.op == IrOp.IR_ADD_MEM_SIB veya ij2.op == IrOp.IR_STORE_STACK
+                        kir
+                    son
+                    eger ij2.op == IrOp.IR_LOAD_SIB ve ij2.bayt == st.bayt ve ij2.s1 == st.s1 ve ij2.s2 == st.s2 ve ij2.extra == st.extra ve ij2.off == st.off ve uses[ij2.dst] == 1 ve ij2.dst != st.s1 ve ij2.dst != st.s2 ve ad.s1 != ad.s2
+                        eger ij2.dst == ad.s1
+                            ld_pos = j2
+                            val_v = ad.s2
+                            kir
+                        son
+                        eger ij2.dst == ad.s2
+                            ld_pos = j2
+                            val_v = ad.s1
+                            kir
+                        son
+                    son
+                    eger op_dst_var_mi(ij2) == 1 ve (ij2.dst == ad.s1 veya ij2.dst == ad.s2 veya ij2.dst == st.s1 veya ij2.dst == st.s2)
+                        kir
+                    son
+                son
+                -- val_v'nin add_pos ile k arasinda degismedigini ve st.s1/s2'nin de degismedigini dogrula
+                eger i(ld_pos) >= 0
+                    -- st.s3 = val_v yapabilmek icin val_v add_pos'tan once hazir
+                    guvenli: b32 = 1
+                    chk: b64 = add_pos
+                    dongu
+                        eger u(chk) >= u(k)
+                            kir
+                        son
+                        ic: *IrInst = ir_al(f, chk)
+                        eger ic.op != IrOp.IR_NOP ve op_dst_var_mi(ic) == 1
+                            eger ic.dst == val_v veya ic.dst == st.s1 veya ic.dst == st.s2
+                                guvenli = 0
+                                kir
+                            son
+                        son
+                        chk = chk + 1
+                    son
+                    eger guvenli == 1
+                        ld_it: *IrInst = ir_al(f, ld_pos)
+                        ld_it.op = IrOp.IR_NOP
+                        ad.op = IrOp.IR_NOP
+                        st.op = IrOp.IR_ADD_MEM_SIB
+                        st.s3 = val_v
+                    son
+                son
+            son
+        son
+        k = k + 1
+    son
+
+    birak uses
+    dondur 0
+son
+
+-- Gecis 6: Dongu icindeki SIB adreslerde base + (inv + var)*scale => (base + inv*scale) + var*scale ve LICM
+fonk b32 opt_licm(f: *IrFunc)
+    loops: *IrLoop = yeni IrLoop[64]
+    lsay: b64 = dongu_tara(f, loops, 64)
+    eger lsay == 0
+        birak loops
+        dondur 0
+    son
+
+    vn: b64 = f.vreg_say
+    def_cnt: *b32 = yeni b32[vn]
+    def_pos: *b64 = yeni b64[vn]
+    def_in_loop: *b32 = yeni b32[vn]
+    hoist_mark: *b8 = yeni b8[f.inst_say]
+    hoist_to: *b64 = yeni b64[f.inst_say]
+    sifir_b32_dizi(def_in_loop, vn)
+    sifir_b8_dizi(hoist_mark, f.inst_say)
+    sifir_b64_dizi(hoist_to, f.inst_say)
+    def_bilgi_hesapla(f, def_cnt, def_pos)
+
+    -- En kisa (ic) dongulerden baslayarak basit SIB reassociation
+    li: b64 = 0
+    dongu
+        eger u(li) >= u(lsay)
+            kir
+        son
+        lp: *IrLoop = *IrLoop(be(loops, li * boyut(IrLoop)))
+        bas: b64 = u(lp.bas)
+        sn: b64 = u(lp.son_i)
+        lgen: b32 = b32(li + 1)
+        j0: b64 = bas
+        dongu
+            eger u(j0) > u(sn)
+                kir
+            son
+            ij0: *IrInst = ir_al(f, j0)
+            eger ij0.op != IrOp.IR_NOP ve op_dst_var_mi(ij0) == 1
+                eger ij0.dst != 0
+                    def_in_loop[ij0.dst] = lgen
+                son
+                eger ij0.dst2 != 0
+                    def_in_loop[ij0.dst2] = lgen
+                son
+            son
+            j0 = j0 + 1
+        son
+
+        -- Dongu ici SIB adreslerde index = ADD(inv, var) ise ayir (preheader'a LEA_SIB ekle)
+        eklenen: b64 = 0
+        j1: b64 = bas
+        dongu
+            eger u(j1) > u(sn)
+                kir
+            son
+            ij1: *IrInst = ir_al(f, j1)
+            eger ij1.op == IrOp.IR_LOAD_SIB veya ij1.op == IrOp.IR_STORE_SIB veya ij1.op == IrOp.IR_ADD_MEM_SIB
+                eger ij1.s1 != 0 ve def_in_loop[ij1.s1] != lgen ve i(def_pos[ij1.s1]) >= 0 ve u(def_pos[ij1.s1]) < u(bas)
+                    dp_idx: b64 = def_pos[ij1.s2]
+                    eger def_cnt[ij1.s2] == 1 ve i(dp_idx) >= i(bas) ve u(dp_idx) <= u(sn)
+                        ai: *IrInst = ir_al(f, dp_idx)
+                        eger ai.op == IrOp.IR_ADD ve ai.s1 != 0 ve ai.s2 != 0
+                            inv_v: b32 = 0
+                            var_v: b32 = 0
+                            eger def_in_loop[ai.s1] != lgen ve i(def_pos[ai.s1]) >= 0 ve u(def_pos[ai.s1]) < u(bas) ve def_in_loop[ai.s2] == lgen
+                                inv_v = ai.s1
+                                var_v = ai.s2
+                            son
+                            eger def_in_loop[ai.s2] != lgen ve i(def_pos[ai.s2]) >= 0 ve u(def_pos[ai.s2]) < u(bas) ve def_in_loop[ai.s1] == lgen
+                                inv_v = ai.s2
+                                var_v = ai.s1
+                            son
+                            eger inv_v != 0 ve var_v != 0
+                                -- Preheader icin yeni LEA_SIB komutu ekle (kopya listeyle basa koyacagiz)
+                                yeni_b: b32 = ir_vreg_yeni(f)
+                                li_inst: *IrInst = ir_ekle(f, IrOp.IR_LEA_SIB)
+                                li_inst.dst = yeni_b
+                                li_inst.s1 = ij1.s1
+                                li_inst.s2 = inv_v
+                                li_inst.extra = ij1.extra
+                                li_inst.off = ij1.off
+                                -- Dikkat: ir_ekle f.insts dizisini buyutebilir, ij1 yeniden alinir
+                                ij1b: *IrInst = ir_al(f, j1)
+                                ij1b.s1 = yeni_b
+                                ij1b.s2 = var_v
+                                ij1b.off = 0
+                                eklenen = eklenen + 1
+                            son
+                        son
+                    son
+                son
+            son
+            j1 = j1 + 1
+        son
+
+        -- Eklenen preheader LEA_SIB komutlarini `bas` etiketinin hemen onune tasi
+        eger u(eklenen) > 0
+            eski_say: b64 = f.inst_say - eklenen
+            yb: *IrInst = yeni IrInst[f.inst_kap]
+            w: b64 = 0
+            r: b64 = 0
+            dongu
+                eger u(r) >= u(bas)
+                    kir
+                son
+                memory.kop(be(yb, w * boyut(IrInst)), ir_al(f, r), boyut(IrInst))
+                w = w + 1
+                r = r + 1
+            son
+            eh: b64 = 0
+            dongu
+                eger u(eh) >= u(eklenen)
+                    kir
+                son
+                memory.kop(be(yb, w * boyut(IrInst)), ir_al(f, eski_say + eh), boyut(IrInst))
+                w = w + 1
+                eh = eh + 1
+            son
+            dongu
+                eger u(r) >= u(eski_say)
+                    kir
+                son
+                memory.kop(be(yb, w * boyut(IrInst)), ir_al(f, r), boyut(IrInst))
+                w = w + 1
+                r = r + 1
+            son
+            birak f.insts
+            f.insts = yb
+            -- Sonraki dongu indeksleri kaydi; taze yeniden tara
+            birak hoist_mark
+            birak hoist_to
+            birak def_cnt
+            birak def_pos
+            birak def_in_loop
+            birak loops
+            dondur 1
+        son
+
+        -- Saf dongu degismezi komutlari (tek def, tum kaynaklar dongu disinda) etiket onune tasi
+        j2: b64 = bas + 1
+        dongu
+            eger u(j2) > u(sn)
+                kir
+            son
+            ij2: *IrInst = ir_al(f, j2)
+            eger ij2.op != IrOp.IR_NOP ve op_hoist_uygun_mu(ij2.op) == 1 ve ij2.dst != 0
+                eger def_cnt[ij2.dst] == 1
+                    ok1: b32 = 1
+                    eger ij2.s1 != 0
+                        eger def_in_loop[ij2.s1] == lgen veya i(def_pos[ij2.s1]) < 0 veya u(def_pos[ij2.s1]) >= u(bas)
+                            ok1 = 0
+                        son
+                    son
+                    eger ij2.s2 != 0
+                        eger def_in_loop[ij2.s2] == lgen veya i(def_pos[ij2.s2]) < 0 veya u(def_pos[ij2.s2]) >= u(bas)
+                            ok1 = 0
+                        son
+                    son
+                    eger ok1 == 1
+                        hoist_mark[j2] = 1
+                        hoist_to[j2] = bas
+                    son
+                son
+            son
+            j2 = j2 + 1
+        son
+
+        li = li + 1
+    son
+
+    -- Isaretlenen hoist komutlarini O(N) counting-sort kovalariyla hedef etiketin onune yerlestir
+    ins_n: b64 = f.inst_say
+    hc: b64 = 0
+    chk: b64 = 0
+    dongu
+        eger u(chk) >= u(ins_n)
+            kir
+        son
+        eger hoist_mark[chk] == 1
+            hc = hc + 1
+        son
+        chk = chk + 1
+    son
+
+    eger u(hc) > 0
+        hcnt: *b32 = yeni b32[ins_n]
+        hoff: *b32 = yeni b32[ins_n]
+        hcur: *b32 = yeni b32[ins_n]
+        hord: *b64 = yeni b64[hc]
+        sifir_b32_dizi(hcnt, ins_n)
+        hh1: b64 = 0
+        dongu
+            eger u(hh1) >= u(ins_n)
+                kir
+            son
+            eger hoist_mark[hh1] == 1
+                ht1: b64 = hoist_to[hh1]
+                hcnt[ht1] = hcnt[ht1] + 1
+            son
+            hh1 = hh1 + 1
+        son
+        acc: b32 = 0
+        hp: b64 = 0
+        dongu
+            eger u(hp) >= u(ins_n)
+                kir
+            son
+            hoff[hp] = acc
+            hcur[hp] = acc
+            acc = acc + hcnt[hp]
+            hp = hp + 1
+        son
+        hh2: b64 = 0
+        dongu
+            eger u(hh2) >= u(ins_n)
+                kir
+            son
+            eger hoist_mark[hh2] == 1
+                ht2: b64 = hoist_to[hh2]
+                slot_h: b32 = hcur[ht2]
+                hord[u(slot_h)] = hh2
+                hcur[ht2] = slot_h + 1
+            son
+            hh2 = hh2 + 1
+        son
+
+        yb2: *IrInst = yeni IrInst[f.inst_kap]
+        w2: b64 = 0
+        pos: b64 = 0
+        dongu
+            eger u(pos) >= u(ins_n)
+                kir
+            son
+            c_p: b32 = hcnt[pos]
+            eger c_p != 0
+                st_p: b32 = hoff[pos]
+                pi: b32 = 0
+                dongu
+                    eger u(pi) >= u(c_p)
+                        kir
+                    son
+                    memory.kop(be(yb2, w2 * boyut(IrInst)), ir_al(f, hord[u(st_p + pi)]), boyut(IrInst))
+                    w2 = w2 + 1
+                    pi = pi + 1
+                son
+            son
+            eger hoist_mark[pos] == 0
+                memory.kop(be(yb2, w2 * boyut(IrInst)), ir_al(f, pos), boyut(IrInst))
+                w2 = w2 + 1
+            son
+            pos = pos + 1
+        son
+        birak f.insts
+        f.insts = yb2
+        birak hcnt
+        birak hoff
+        birak hcur
+        birak hord
+    son
+
+    birak hoist_mark
+    birak hoist_to
+    birak def_cnt
+    birak def_pos
+    birak def_in_loop
+    birak loops
+    eger u(hc) > 0
+        dondur 1
+    son
+    dondur 0
+son
+
+-- Gecis 7: Olu kod temizleme (saf komutlardan kullanilmayanlari NOP yap)
+fonk b32 opt_dce(f: *IrFunc)
+    uses: *b32 = yeni b32[f.vreg_say]
+    tur: b64 = 0
+    dongu
+        eger u(tur) >= 4
+            kir
+        son
+        kullanim_say(f, uses)
+        silindi: b32 = 0
+        k: b64 = 0
+        dongu
+            eger u(k) >= u(f.inst_say)
+                kir
+            son
+            it: *IrInst = ir_al(f, k)
+            eger it.op != IrOp.IR_NOP ve op_saf_mi(it.op) == 1 ve it.dst != 0 ve uses[it.dst] == 0
+                it.op = IrOp.IR_NOP
+                silindi = 1
+            son
+            k = k + 1
+        son
+        eger silindi == 0
+            kir
+        son
+        tur = tur + 1
+    son
+    birak uses
+    dondur 0
+son
+
+-- Gecis 8: Tek kullanimli uretim + hemen ardindan MOV -> dogrudan hedefe yaz (sut = sut + 1)
+fonk b32 opt_coalesce_mov(f: *IrFunc)
+    uses: *b32 = yeni b32[f.vreg_say]
+    kullanim_say(f, uses)
+    k: b64 = 0
+    dongu
+        eger u(k + 1) >= u(f.inst_say)
+            kir
+        son
+        a: *IrInst = ir_al(f, k)
+        b: *IrInst = ir_al(f, k + 1)
+        eger a.op != IrOp.IR_NOP ve b.op == IrOp.IR_MOV ve a.dst != 0 ve b.s1 == a.dst ve b.dst != 0 ve uses[a.dst] == 1
+            uygun: b32 = 0
+            ao: b8 = a.op
+            eger ao == IrOp.IR_ADDI veya ao == IrOp.IR_MULI veya ao == IrOp.IR_ANDI
+                uygun = 1
+            son
+            eger ao == IrOp.IR_SHLI veya ao == IrOp.IR_SHRI veya ao == IrOp.IR_SARI
+                uygun = 1
+            son
+            eger ao == IrOp.IR_ADD veya ao == IrOp.IR_SUB veya ao == IrOp.IR_MUL veya ao == IrOp.IR_AND veya ao == IrOp.IR_OR veya ao == IrOp.IR_XOR
+                uygun = 1
+            son
+            eger ao == IrOp.IR_MOVI veya ao == IrOp.IR_LOAD veya ao == IrOp.IR_LOAD_SIB veya ao == IrOp.IR_LEA_SIB
+                uygun = 1
+            son
+            eger ao == IrOp.IR_LOAD_GLOBAL veya ao == IrOp.IR_LEA_REL
+                uygun = 1
+            son
+            eger uygun == 1
+                a.dst = b.dst
+                b.op = IrOp.IR_NOP
+            son
+        son
+        k = k + 1
+    son
+    birak uses
+    dondur 0
+son
+
+
+-- ---------------- DFE (Olu Fonksiyon Eleme) Yardimcisi ----------------
+
+fonk b64 ir_fn_bul(fn_ptrs: *b64, fn_say: b64, ptr: b64)
+    i: b64 = 0
+    dongu
+        eger u(i) >= u(fn_say)
+            kir
+        son
+        eger fn_ptrs[i] == ptr
+            dondur i
+        son
+        i = i + 1
+    son
+    dondur 0 - 1
+son
+
+umumi fonk b64 ir_canli_isaretle(f: *IrFunc, fn_ptrs: *b64, fn_say: b64, canli: *b8, kuyruk: *b64, q_son: b64)
+    eger f == bos
+        dondur q_son
+    son
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(f.inst_say)
+            kir
+        son
+        it: *IrInst = ir_al(f, k)
+        op: b8 = it.op
+        eger op == IrOp.IR_CALL ve it.s1 == 0 ve it.fix_ptr != 0
+            hi: b64 = ir_fn_bul(fn_ptrs, fn_say, it.fix_ptr)
+            eger hi != (0 - 1) ve canli[hi] == 0
+                canli[hi] = 1
+                kuyruk[q_son] = hi
+                q_son = q_son + 1
+            son
+        son
+        eger op == IrOp.IR_LEA_REL ve it.fix_tur == 2 ve it.fix_ptr != 0
+            hi2: b64 = ir_fn_bul(fn_ptrs, fn_say, it.fix_ptr)
+            eger hi2 != (0 - 1) ve canli[hi2] == 0
+                canli[hi2] = 1
+                kuyruk[q_son] = hi2
+                q_son = q_son + 1
+            son
+        son
+        k = k + 1
+    son
+    dondur q_son
+son
+
+-- ---------------- Gecis 9: Kotas (cmovcc) Katlama ----------------
+
+fonk b64 ir_sonraki_canli(f: *IrFunc, bas: b64)
+    k: b64 = bas
+    dongu
+        eger u(k) >= u(f.inst_say)
+            dondur 0 - 1
+        son
+        it: *IrInst = ir_al(f, k)
+        eger it.op != IrOp.IR_NOP
+            dondur k
+        son
+        k = k + 1
+    son
+    dondur 0 - 1
+son
+
+fonk b32 ir_slot_nop(it: *IrInst)
+    it.op = IrOp.IR_NOP
+    it.dst = 0
+    it.dst2 = 0
+    it.s1 = 0
+    it.s2 = 0
+    it.s3 = 0
+    it.imm = 0
+    it.off = 0
+    it.bayt = 0
+    it.extra = 0
+    dondur 0
+son
+
+fonk b32 ir_slot_mov(it: *IrInst, dst: b32, s1: b32)
+    it.op = IrOp.IR_MOV
+    it.dst = dst
+    it.dst2 = 0
+    it.s1 = s1
+    it.s2 = 0
+    it.s3 = 0
+    it.imm = 0
+    it.off = 0
+    it.bayt = 8
+    it.extra = 0
+    dondur 0
+son
+
+fonk b32 ir_slot_movi(it: *IrInst, dst: b32, imm: b64)
+    it.op = IrOp.IR_MOVI
+    it.dst = dst
+    it.dst2 = 0
+    it.s1 = 0
+    it.s2 = 0
+    it.s3 = 0
+    it.imm = imm
+    it.off = 0
+    it.bayt = 8
+    it.extra = 0
+    dondur 0
+son
+
+fonk b32 ir_slot_cmov(it: *IrInst, dst: b32, s1: b32, s2: b32, s3: b32, cmov_opc: b8, is_imm: b8, imm_val: b64)
+    it.op = IrOp.IR_CMOVCC
+    it.dst = dst
+    it.dst2 = 0
+    it.s1 = s1
+    it.s2 = s2
+    it.s3 = s3
+    it.imm = 0
+    it.off = imm_val
+    it.bayt = is_imm
+    it.extra = cmov_opc
+    dondur 0
+son
+
+fonk b32 opt_cmov_fold(f: *IrFunc)
+    eger u(f.lbl_say) == 0 veya u(f.inst_say) < 3
+        dondur 0
+    son
+    orig_vn: b64 = f.vreg_say
+    uses: *b32 = yeni b32[orig_vn]
+    def_cnt: *b32 = yeni b32[orig_vn]
+    def_pos: *b64 = yeni b64[orig_vn]
+    lbl_refs: *b32 = yeni b32[f.lbl_say]
+    kullanim_say(f, uses)
+    def_bilgi_hesapla(f, def_cnt, def_pos)
+    sifir_b32_dizi(lbl_refs, f.lbl_say)
+
+    kr: b64 = 0
+    dongu
+        eger u(kr) >= u(f.inst_say)
+            kir
+        son
+        ir_r: *IrInst = ir_al(f, kr)
+        op_r: b8 = ir_r.op
+        eger op_r == IrOp.IR_JMP veya op_r == IrOp.IR_JZ veya op_r == IrOp.IR_JNZ veya op_r == IrOp.IR_JCC veya op_r == IrOp.IR_JCCI
+            eger u(ir_r.imm) < u(f.lbl_say)
+                lbl_refs[ir_r.imm] = lbl_refs[ir_r.imm] + 1
+            son
+        son
+        kr = kr + 1
+    son
+
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(f.inst_say)
+            kir
+        son
+        jcc: *IrInst = ir_al(f, k)
+        jop: b8 = jcc.op
+        gecerli_j: b32 = 0
+        cmov_take: b8 = 0
+        cmov_skip: b8 = 0
+        is_imm: b8 = 0
+        imm_val: b64 = 0
+        cmp_s1: b32 = jcc.s1
+        cmp_s2: b32 = 0
+        hedef_lbl: b64 = jcc.imm
+
+        eger jop == IrOp.IR_JCC ve u(jcc.extra) >= 128 ve u(jcc.extra) <= 143
+            gecerli_j = 1
+            is_imm = 0
+            cmp_s2 = jcc.s2
+            cmov_take = (jcc.extra # 1) - 64
+            cmov_skip = jcc.extra - 64
+        son
+        eger jop == IrOp.IR_JCCI ve u(jcc.extra) >= 128 ve u(jcc.extra) <= 143
+            gecerli_j = 1
+            is_imm = 1
+            imm_val = jcc.off
+            cmov_take = (jcc.extra # 1) - 64
+            cmov_skip = jcc.extra - 64
+        son
+        eger jop == IrOp.IR_JZ
+            gecerli_j = 1
+            is_imm = 1
+            imm_val = 0
+            cmov_take = 69
+            cmov_skip = 68
+        son
+        eger jop == IrOp.IR_JNZ
+            gecerli_j = 1
+            is_imm = 1
+            imm_val = 0
+            cmov_take = 68
+            cmov_skip = 69
+        son
+
+        eger gecerli_j == 0 veya u(hedef_lbl) >= u(f.lbl_say) veya cmp_s1 == 0
+            k = k + 1
+            devam
+        son
+
+        -- Dal A coz: [opsiyonel MOVI v_tmp, C] + (MOV r, v_a | MOVI r, C)
+        p1: b64 = ir_sonraki_canli(f, k + 1)
+        eger p1 == (0 - 1)
+            k = k + 1
+            devam
+        son
+        i1: *IrInst = ir_al(f, p1)
+        has_ma: b32 = 0
+        ma_dst: b32 = 0
+        ma_imm: b64 = 0
+        a_direct_imm: b32 = 0
+        a_imm_val: b64 = 0
+        p_a: b64 = p1
+        i_a: *IrInst = i1
+        r_a: b32 = 0
+        v_a: b32 = 0
+        a_ok: b32 = 0
+
+        eger i1.op == IrOp.IR_MOV ve i1.dst != 0 ve i1.s1 != 0
+            r_a = i1.dst
+            v_a = i1.s1
+            a_ok = 1
+        yoksa
+            eger i1.op == IrOp.IR_MOVI ve i1.dst != 0
+                p2_chk: b64 = ir_sonraki_canli(f, p1 + 1)
+                eger p2_chk != (0 - 1)
+                    i2_chk: *IrInst = ir_al(f, p2_chk)
+                    eger i2_chk.op == IrOp.IR_MOV ve i2_chk.dst != 0 ve i2_chk.s1 == i1.dst ve u(i1.dst) < u(orig_vn) ve uses[i1.dst] == 1 ve def_cnt[i1.dst] == 1 ve i1.dst != cmp_s1 ve i1.dst != cmp_s2 ve i1.dst != i2_chk.dst
+                        has_ma = 1
+                        ma_dst = i1.dst
+                        ma_imm = i1.imm
+                        p_a = p2_chk
+                        i_a = i2_chk
+                        r_a = i2_chk.dst
+                        v_a = i2_chk.s1
+                        a_ok = 1
+                    son
+                son
+                eger a_ok == 0
+                    a_direct_imm = 1
+                    a_imm_val = i1.imm
+                    r_a = i1.dst
+                    a_ok = 1
+                son
+            son
+        son
+
+        eger a_ok == 0
+            k = k + 1
+            devam
+        son
+
+        p_after_a: b64 = ir_sonraki_canli(f, p_a + 1)
+        eger p_after_a == (0 - 1)
+            k = k + 1
+            devam
+        son
+        i_after_a: *IrInst = ir_al(f, p_after_a)
+
+        -- Form 1: eger cond; r = a; son
+        eger i_after_a.op == IrOp.IR_LABEL ve i_after_a.imm == hedef_lbl
+            wi: b64 = k
+            dongu
+                eger u(wi) > u(p_a)
+                    kir
+                son
+                ir_slot_nop(ir_al(f, wi))
+                wi = wi + 1
+            son
+            wp1: b64 = k
+            eger a_direct_imm == 1
+                vt_a: b32 = ir_vreg_yeni(f)
+                ir_slot_movi(ir_al(f, wp1), vt_a, a_imm_val)
+                wp1 = wp1 + 1
+                ir_slot_cmov(ir_al(f, wp1), r_a, cmp_s1, cmp_s2, vt_a, cmov_take, is_imm, imm_val)
+            yoksa
+                eger has_ma == 1
+                    ir_slot_movi(ir_al(f, wp1), ma_dst, ma_imm)
+                    wp1 = wp1 + 1
+                son
+                eger r_a != v_a
+                    ir_slot_cmov(ir_al(f, wp1), r_a, cmp_s1, cmp_s2, v_a, cmov_take, is_imm, imm_val)
+                son
+            son
+            k = p_after_a
+            devam
+        son
+
+        -- Form 2: eger cond; r = a; yoksa; r = b; son
+        eger i_after_a.op == IrOp.IR_JMP ve lbl_refs[hedef_lbl] == 1
+            end_lbl: b64 = i_after_a.imm
+            p_le: b64 = ir_sonraki_canli(f, p_after_a + 1)
+            eger p_le == (0 - 1)
+                k = k + 1
+                devam
+            son
+            i_le: *IrInst = ir_al(f, p_le)
+            eger i_le.op != IrOp.IR_LABEL veya i_le.imm != hedef_lbl
+                k = k + 1
+                devam
+            son
+
+            p_b1: b64 = ir_sonraki_canli(f, p_le + 1)
+            eger p_b1 == (0 - 1)
+                k = k + 1
+                devam
+            son
+            i_b1: *IrInst = ir_al(f, p_b1)
+            has_mb: b32 = 0
+            mb_dst: b32 = 0
+            mb_imm: b64 = 0
+            b_direct_imm: b32 = 0
+            b_imm_val: b64 = 0
+            p_b: b64 = p_b1
+            r_b: b32 = 0
+            v_b: b32 = 0
+            b_ok: b32 = 0
+
+            eger i_b1.op == IrOp.IR_MOV ve i_b1.dst != 0 ve i_b1.s1 != 0
+                r_b = i_b1.dst
+                v_b = i_b1.s1
+                b_ok = 1
+            yoksa
+                eger i_b1.op == IrOp.IR_MOVI ve i_b1.dst != 0
+                    p_b2: b64 = ir_sonraki_canli(f, p_b1 + 1)
+                    eger p_b2 != (0 - 1)
+                        i_b2: *IrInst = ir_al(f, p_b2)
+                        eger i_b2.op == IrOp.IR_MOV ve i_b2.dst != 0 ve i_b2.s1 == i_b1.dst ve u(i_b1.dst) < u(orig_vn) ve uses[i_b1.dst] == 1 ve def_cnt[i_b1.dst] == 1 ve i_b1.dst != cmp_s1 ve i_b1.dst != cmp_s2 ve i_b1.dst != i_b2.dst
+                            has_mb = 1
+                            mb_dst = i_b1.dst
+                            mb_imm = i_b1.imm
+                            p_b = p_b2
+                            r_b = i_b2.dst
+                            v_b = i_b2.s1
+                            b_ok = 1
+                        son
+                    son
+                    eger b_ok == 0
+                        b_direct_imm = 1
+                        b_imm_val = i_b1.imm
+                        r_b = i_b1.dst
+                        b_ok = 1
+                    son
+                son
+            son
+
+            eger b_ok == 0 veya r_b != r_a
+                k = k + 1
+                devam
+            son
+            eger has_ma == 1 ve has_mb == 1 ve ma_dst == mb_dst
+                k = k + 1
+                devam
+            son
+            eger has_ma == 1 ve b_direct_imm == 0 ve ma_dst == v_b
+                k = k + 1
+                devam
+            son
+            eger has_mb == 1 ve a_direct_imm == 0 ve mb_dst == v_a
+                k = k + 1
+                devam
+            son
+
+            p_end: b64 = ir_sonraki_canli(f, p_b + 1)
+            eger p_end == (0 - 1)
+                k = k + 1
+                devam
+            son
+            i_end: *IrInst = ir_al(f, p_end)
+            eger i_end.op != IrOp.IR_LABEL veya i_end.imm != end_lbl
+                k = k + 1
+                devam
+            son
+
+            -- Duruma gore guvenlilik kontrolu
+            durum: b32 = 0
+            eger a_direct_imm == 0 ve b_direct_imm == 0 ve v_a == v_b
+                durum = 1
+            yoksa
+                eger b_direct_imm == 0 ve r_a == v_b
+                    durum = 2
+                yoksa
+                    eger a_direct_imm == 0 ve r_a == v_a
+                        durum = 3
+                    yoksa
+                        eger r_a != cmp_s1 ve r_a != cmp_s2
+                            durum = 4
+                        son
+                    son
+                son
+            son
+
+            eger durum == 0
+                k = k + 1
+                devam
+            son
+
+            wi2: b64 = k
+            dongu
+                eger u(wi2) > u(p_b)
+                    kir
+                son
+                ir_slot_nop(ir_al(f, wi2))
+                wi2 = wi2 + 1
+            son
+            wp2: b64 = k
+
+            eger durum == 1
+                eger has_ma == 1
+                    ir_slot_movi(ir_al(f, wp2), ma_dst, ma_imm)
+                    wp2 = wp2 + 1
+                son
+                eger r_a != v_a
+                    ir_slot_mov(ir_al(f, wp2), r_a, v_a)
+                son
+            son
+            eger durum == 2
+                eger a_direct_imm == 1
+                    vt_a2: b32 = ir_vreg_yeni(f)
+                    ir_slot_movi(ir_al(f, wp2), vt_a2, a_imm_val)
+                    wp2 = wp2 + 1
+                    ir_slot_cmov(ir_al(f, wp2), r_a, cmp_s1, cmp_s2, vt_a2, cmov_take, is_imm, imm_val)
+                yoksa
+                    eger has_ma == 1
+                        ir_slot_movi(ir_al(f, wp2), ma_dst, ma_imm)
+                        wp2 = wp2 + 1
+                    son
+                    ir_slot_cmov(ir_al(f, wp2), r_a, cmp_s1, cmp_s2, v_a, cmov_take, is_imm, imm_val)
+                son
+            son
+            eger durum == 3
+                eger b_direct_imm == 1
+                    vt_b3: b32 = ir_vreg_yeni(f)
+                    ir_slot_movi(ir_al(f, wp2), vt_b3, b_imm_val)
+                    wp2 = wp2 + 1
+                    ir_slot_cmov(ir_al(f, wp2), r_a, cmp_s1, cmp_s2, vt_b3, cmov_skip, is_imm, imm_val)
+                yoksa
+                    eger has_mb == 1
+                        ir_slot_movi(ir_al(f, wp2), mb_dst, mb_imm)
+                        wp2 = wp2 + 1
+                    son
+                    ir_slot_cmov(ir_al(f, wp2), r_a, cmp_s1, cmp_s2, v_b, cmov_skip, is_imm, imm_val)
+                son
+            son
+            eger durum == 4
+                eger a_direct_imm == 1 ve b_direct_imm == 1 ve a_imm_val == b_imm_val
+                    ir_slot_movi(ir_al(f, wp2), r_a, a_imm_val)
+                yoksa
+                    src_a4: b32 = v_a
+                    eger a_direct_imm == 1
+                        src_a4 = ir_vreg_yeni(f)
+                        ir_slot_movi(ir_al(f, wp2), src_a4, a_imm_val)
+                        wp2 = wp2 + 1
+                    yoksa
+                        eger has_ma == 1
+                            ir_slot_movi(ir_al(f, wp2), ma_dst, ma_imm)
+                            wp2 = wp2 + 1
+                        son
+                    son
+                    eger b_direct_imm == 1
+                        ir_slot_movi(ir_al(f, wp2), r_a, b_imm_val)
+                        wp2 = wp2 + 1
+                    yoksa
+                        eger has_mb == 1
+                            ir_slot_movi(ir_al(f, wp2), mb_dst, mb_imm)
+                            wp2 = wp2 + 1
+                        son
+                        ir_slot_mov(ir_al(f, wp2), r_a, v_b)
+                        wp2 = wp2 + 1
+                    son
+                    ir_slot_cmov(ir_al(f, wp2), r_a, cmp_s1, cmp_s2, src_a4, cmov_take, is_imm, imm_val)
+                son
+            son
+            k = p_end
+            devam
+        son
+
+        k = k + 1
+    son
+
+    birak uses
+    birak def_cnt
+    birak def_pos
+    birak lbl_refs
+    dondur 0
+son
+
+umumi fonk b32 ir_optimize(f: *IrFunc)
+    opt_const_ve_copy(f)
+    opt_local_cse(f)
+    opt_const_ve_copy(f)
+    opt_fuse_cmp_and_zext(f)
+    opt_sib_fold(f)
+    opt_mem_alu_fuse(f)
+    t_licm: b64 = 0
+    dongu
+        eger u(t_licm) >= 4
+            kir
+        son
+        r: b32 = opt_licm(f)
+        eger r == 0
+            kir
+        son
+        t_licm = t_licm + 1
+    son
+    opt_dce(f)
+    opt_cmov_fold(f)
+    opt_coalesce_mov(f)
+    dondur 0
+son
+
+-- ---------------- Linear Scan Yazmac Tahsisi ----------------
+
+fonk b32 vreg_kullan_aralik(f: *IrFunc, v: b32, pos: b64)
+    eger v == 0
+        dondur 0
+    son
+    vr: *IrVReg = *IrVReg(be(f.vregs, u(v) * boyut(IrVReg)))
+    eger vr.valid == 0
+        vr.valid = 1
+        vr.start = pos
+        vr.end = pos
+        dondur 0
+    son
+    eger u(pos) < u(vr.start)
+        vr.start = pos
+    son
+    eger u(pos) > u(vr.end)
+        vr.end = pos
+    son
+    dondur 0
+son
+
+umumi fonk b32 ir_regalloc(f: *IrFunc)
+    vn: b64 = f.vreg_say
+    eger f.vregs != bos
+        birak f.vregs
+    son
+    f.vregs = yeni IrVReg[vn]
+    f.vreg_kap = vn
+    k0: b64 = 0
+    dongu
+        eger u(k0) >= u(vn)
+            kir
+        son
+        vr0: *IrVReg = *IrVReg(be(f.vregs, k0 * boyut(IrVReg)))
+        vr0.start = 0
+        vr0.end = 0
+        vr0.phys = 255
+        vr0.crosses_call = 0
+        vr0.valid = 0
+        vr0.spill_off = 0
+        k0 = k0 + 1
+    son
+
+    -- Yasam araliklari, son PARAM ve ARG->CALL/SYSCALL cakismalari
+    son_param: b64 = 0 - 1
+    rcx_ok: b32 = 1
+    rdx_ok: b32 = 1
+    rax_ok: b32 = 1
+    arg_v: *b32 = yeni b32[16]
+    sifir_b32_dizi(arg_v, 16)
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(f.inst_say)
+            kir
+        son
+        it: *IrInst = ir_al(f, k)
+        eger it.op != IrOp.IR_NOP
+            eger it.op == IrOp.IR_PARAM
+                son_param = k
+            son
+            eger it.op == IrOp.IR_SHL veya it.op == IrOp.IR_SHR veya it.op == IrOp.IR_SAR
+                rcx_ok = 0
+            son
+            eger it.op == IrOp.IR_SDIV veya it.op == IrOp.IR_UDIV veya it.op == IrOp.IR_SMOD veya it.op == IrOp.IR_UMOD
+                rax_ok = 0
+                rdx_ok = 0
+            son
+            eger it.op == IrOp.IR_LNOT veya it.op == IrOp.IR_CMP_SET
+                rax_ok = 0
+            son
+            vreg_kullan_aralik(f, it.dst, k)
+            vreg_kullan_aralik(f, it.dst2, k)
+            vreg_kullan_aralik(f, it.s1, k)
+            vreg_kullan_aralik(f, it.s2, k)
+            vreg_kullan_aralik(f, it.s3, k)
+            eger it.op == IrOp.IR_ARG
+                eger u(it.extra) < 16
+                    arg_v[u(it.extra)] = it.s1
+                son
+            son
+            eger it.op == IrOp.IR_CALL veya it.op == IrOp.IR_SYSCALL
+                -- Argumanlar CALL/SYSCALL anina kadar canli ve Pool A'da kalmali
+                ai: b64 = 0
+                dongu
+                    eger u(ai) >= u(it.imm) veya u(ai) >= 16
+                        kir
+                    son
+                    av_id: b32 = arg_v[ai]
+                    eger av_id != 0
+                        vreg_kullan_aralik(f, av_id, k)
+                        vra: *IrVReg = *IrVReg(be(f.vregs, u(av_id) * boyut(IrVReg)))
+                        vra.crosses_call = 1
+                    son
+                    arg_v[ai] = 0
+                    ai = ai + 1
+                son
+                eger it.op == IrOp.IR_CALL ve it.s1 != 0
+                    vrf: *IrVReg = *IrVReg(be(f.vregs, u(it.s1) * boyut(IrVReg)))
+                    vrf.crosses_call = 1
+                son
+            son
+        son
+        k = k + 1
+    son
+    birak arg_v
+
+    -- Dongu sinirlarina gore yasam araliklarini genislet (ic ice donguler icin sabit nokta)
+    loops: *IrLoop = yeni IrLoop[64]
+    lsay: b64 = dongu_tara(f, loops, 64)
+    eger u(lsay) > 0
+        l_tur: b64 = 0
+        dongu
+            eger u(l_tur) >= 4
+                kir
+            son
+            degisti: b32 = 0
+            m: b64 = 0
+            dongu
+                eger u(m) >= u(lsay)
+                    kir
+                son
+                lm: *IrLoop = *IrLoop(be(loops, m * boyut(IrLoop)))
+                v: b64 = 1
+                dongu
+                    eger u(v) >= u(vn)
+                        kir
+                    son
+                    vr: *IrVReg = *IrVReg(be(f.vregs, v * boyut(IrVReg)))
+                    eger vr.valid == 1
+                        eger u(vr.start) <= u(lm.bas) ve u(vr.end) >= u(lm.bas) ve u(vr.end) < u(lm.son_i)
+                            vr.end = u(lm.son_i)
+                            degisti = 1
+                        son
+                    son
+                    v = v + 1
+                son
+                m = m + 1
+            son
+            eger degisti == 0
+                kir
+            son
+            l_tur = l_tur + 1
+        son
+    son
+
+    -- IrLoop derinligine dayali dongu agirlikli spill maliyeti hesapla
+    v_weight: *b64 = yeni b64[vn]
+    sifir_b64_dizi(v_weight, vn)
+    ins_n: b64 = f.inst_say
+    ld_n: b64 = ins_n + 1
+    ldiff: *b64 = bos
+    eger u(lsay) > 0 ve u(ins_n) > 0
+        ldiff = yeni b64[ld_n]
+        sifir_b64_dizi(ldiff, ld_n)
+        lm_i: b64 = 0
+        dongu
+            eger u(lm_i) >= u(lsay)
+                kir
+            son
+            lmp: *IrLoop = *IrLoop(be(loops, lm_i * boyut(IrLoop)))
+            lb_w: b64 = u(lmp.bas)
+            ls_w: b64 = u(lmp.son_i)
+            eger u(lb_w) < u(ins_n) ve u(ls_w) >= u(lb_w)
+                eger u(ls_w) >= u(ins_n)
+                    ls_w = ins_n - 1
+                son
+                ldiff[lb_w] = ldiff[lb_w] + 1
+                ldiff[ls_w + 1] = ldiff[ls_w + 1] - 1
+            son
+            lm_i = lm_i + 1
+        son
+    son
+    birak loops
+
+    cur_depth: b64 = 0
+    kw: b64 = 0
+    dongu
+        eger u(kw) >= u(ins_n)
+            kir
+        son
+        eger ldiff != bos
+            cur_depth = cur_depth + ldiff[kw]
+        son
+        cur_w: b64 = 1
+        eger cur_depth == 1
+            cur_w = 16
+        yoksa
+            eger cur_depth == 2
+                cur_w = 256
+            yoksa
+                eger u(cur_depth) >= 3
+                    cur_w = 4096
+                son
+            son
+        son
+        itw: *IrInst = ir_al(f, kw)
+        eger itw.op != IrOp.IR_NOP
+            eger itw.dst != 0 ve u(itw.dst) < u(vn)
+                v_weight[u(itw.dst)] = v_weight[u(itw.dst)] + cur_w
+            son
+            eger itw.dst2 != 0 ve u(itw.dst2) < u(vn)
+                v_weight[u(itw.dst2)] = v_weight[u(itw.dst2)] + cur_w
+            son
+            eger itw.s1 != 0 ve u(itw.s1) < u(vn)
+                v_weight[u(itw.s1)] = v_weight[u(itw.s1)] + cur_w
+            son
+            eger itw.s2 != 0 ve u(itw.s2) < u(vn)
+                v_weight[u(itw.s2)] = v_weight[u(itw.s2)] + cur_w
+            son
+            eger itw.s3 != 0 ve u(itw.s3) < u(vn)
+                v_weight[u(itw.s3)] = v_weight[u(itw.s3)] + cur_w
+            son
+        son
+        kw = kw + 1
+    son
+    eger ldiff != bos
+        birak ldiff
+    son
+
+    -- CALL / SYSCALL asan vregleri onek toplamiyla O(N+V) Pool A'ya zorla
+    cp_n: b64 = f.inst_say + 1
+    call_pref: *b32 = yeni b32[cp_n]
+    call_pref[0] = 0
+    kc: b64 = 0
+    dongu
+        eger u(kc) >= u(f.inst_say)
+            kir
+        son
+        ic: *IrInst = ir_al(f, kc)
+        ekc: b32 = 0
+        eger ic.op == IrOp.IR_CALL veya ic.op == IrOp.IR_SYSCALL
+            ekc = 1
+        son
+        call_pref[kc + 1] = call_pref[kc] + ekc
+        kc = kc + 1
+    son
+    vc: b64 = 1
+    dongu
+        eger u(vc) >= u(vn)
+            kir
+        son
+        vrc: *IrVReg = *IrVReg(be(f.vregs, vc * boyut(IrVReg)))
+        eger vrc.valid == 1 ve u(vrc.end) > u(vrc.start)
+            eger call_pref[u(vrc.end) + 1] != call_pref[u(vrc.start) + 1]
+                vrc.crosses_call = 1
+            son
+        son
+        vc = vc + 1
+    son
+    birak call_pref
+    eger i(son_param) >= 0
+        vp: b64 = 1
+        dongu
+            eger u(vp) >= u(vn)
+                kir
+            son
+            vrp: *IrVReg = *IrVReg(be(f.vregs, vp * boyut(IrVReg)))
+            eger vrp.valid == 1 ve u(vrp.start) <= u(son_param)
+                vrp.crosses_call = 1
+            son
+            vp = vp + 1
+        son
+    son
+
+    -- Aktif vreg listesini start'a gore kararli O(N+V) counting sort ile sirala
+    order: *b32 = yeni b32[vn]
+    osay: b64 = 0
+    sn_cap: b64 = f.inst_say
+    eger sn_cap == 0
+        sn_cap = 1
+    son
+    scnt: *b32 = yeni b32[sn_cap]
+    scur: *b32 = yeni b32[sn_cap]
+    sifir_b32_dizi(scnt, sn_cap)
+    vi: b64 = 1
+    dongu
+        eger u(vi) >= u(vn)
+            kir
+        son
+        vrx: *IrVReg = *IrVReg(be(f.vregs, vi * boyut(IrVReg)))
+        eger vrx.valid == 1
+            scnt[u(vrx.start)] = scnt[u(vrx.start)] + 1
+            osay = osay + 1
+        son
+        vi = vi + 1
+    son
+    sacc: b32 = 0
+    sp_i: b64 = 0
+    dongu
+        eger u(sp_i) >= u(sn_cap)
+            kir
+        son
+        scur[sp_i] = sacc
+        sacc = sacc + scnt[sp_i]
+        sp_i = sp_i + 1
+    son
+    vi2: b64 = 1
+    dongu
+        eger u(vi2) >= u(vn)
+            kir
+        son
+        vrx2: *IrVReg = *IrVReg(be(f.vregs, vi2 * boyut(IrVReg)))
+        eger vrx2.valid == 1
+            st_p2: b64 = u(vrx2.start)
+            o_pos: b32 = scur[st_p2]
+            order[u(o_pos)] = b32(vi2)
+            scur[st_p2] = o_pos + 1
+        son
+        vi2 = vi2 + 1
+    son
+    birak scnt
+    birak scur
+
+    pb_regs: *b8 = yeni b8[7]
+    pb_regs[0] = pool_b_reg(0)
+    pb_regs[1] = pool_b_reg(1)
+    pb_regs[2] = pool_b_reg(2)
+    pb_regs[3] = pool_b_reg(3)
+    pb_cap: b64 = 4
+    eger rcx_ok == 1
+        pb_regs[pb_cap] = enc.Kayit.RCX
+        pb_cap = pb_cap + 1
+    son
+    eger rdx_ok == 1
+        pb_regs[pb_cap] = enc.Kayit.RDX
+        pb_cap = pb_cap + 1
+    son
+    eger rax_ok == 1
+        pb_regs[pb_cap] = enc.Kayit.RAX
+        pb_cap = pb_cap + 1
+    son
+    act_a: *b32 = yeni b32[5]
+    act_b: *b32 = yeni b32[pb_cap]
+    sifir_b32_dizi(act_a, 5)
+    sifir_b32_dizi(act_b, pb_cap)
+    f.push_mask = 0
+    f.push_cnt = 0
+
+    oi: b64 = 0
+    dongu
+        eger u(oi) >= u(osay)
+            kir
+        son
+        cv: b32 = order[oi]
+        cvr: *IrVReg = *IrVReg(be(f.vregs, u(cv) * boyut(IrVReg)))
+        cur_s: b64 = cvr.start
+
+        -- Suresi dolanlari serbest birak (end <= cur_s: ayni komutta son kullanim + yeni tanim yazmaci paylasabilir)
+        pa: b64 = 0
+        dongu
+            eger u(pa) >= 5
+                kir
+            son
+            av: b32 = act_a[pa]
+            eger av != 0
+                avr: *IrVReg = *IrVReg(be(f.vregs, u(av) * boyut(IrVReg)))
+                eger u(avr.end) < u(cur_s)
+                    act_a[pa] = 0
+                son
+            son
+            pa = pa + 1
+        son
+        pb: b64 = 0
+        dongu
+            eger u(pb) >= u(pb_cap)
+                kir
+            son
+            bv: b32 = act_b[pb]
+            eger bv != 0
+                bvr: *IrVReg = *IrVReg(be(f.vregs, u(bv) * boyut(IrVReg)))
+                eger u(bvr.end) < u(cur_s)
+                    act_b[pb] = 0
+                son
+            son
+            pb = pb + 1
+        son
+
+        atandi: b32 = 0
+        eger cvr.crosses_call == 0
+            pb2: b64 = 0
+            dongu
+                eger u(pb2) >= u(pb_cap)
+                    kir
+                son
+                eger act_b[pb2] == 0
+                    act_b[pb2] = cv
+                    cvr.phys = pb_regs[pb2]
+                    atandi = 1
+                    kir
+                son
+                pb2 = pb2 + 1
+            son
+        son
+        eger atandi == 0
+            pa2: b64 = 0
+            dongu
+                eger u(pa2) >= 5
+                    kir
+                son
+                eger act_a[pa2] == 0
+                    act_a[pa2] = cv
+                    cvr.phys = pool_a_reg(pa2)
+                    bit: b8 = b8(1 // pa2)
+                    eger (f.push_mask @ bit) == 0
+                        f.push_mask = f.push_mask \ bit
+                        f.push_cnt = f.push_cnt + 1
+                    son
+                    atandi = 1
+                    kir
+                son
+                pa2 = pa2 + 1
+            son
+        son
+
+        -- Bos yazmac yoksa en dusuk dongu-agirlikli araligi spill et (esitlikte en uzun end)
+        eger atandi == 0
+            best_w: b64 = v_weight[u(cv)]
+            best_end: b64 = cvr.end
+            spill_tip: b32 = 0
+            spill_idx: b64 = 0
+            pa3: b64 = 0
+            dongu
+                eger u(pa3) >= 5
+                    kir
+                son
+                av3: b32 = act_a[pa3]
+                avr3: *IrVReg = *IrVReg(be(f.vregs, u(av3) * boyut(IrVReg)))
+                aw3: b64 = v_weight[u(av3)]
+                eger u(aw3) < u(best_w)
+                    best_w = aw3
+                    best_end = avr3.end
+                    spill_tip = 1
+                    spill_idx = pa3
+                yoksa
+                    eger aw3 == best_w ve u(avr3.end) > u(best_end)
+                        best_w = aw3
+                        best_end = avr3.end
+                        spill_tip = 1
+                        spill_idx = pa3
+                    son
+                son
+                pa3 = pa3 + 1
+            son
+            eger cvr.crosses_call == 0
+                pb3: b64 = 0
+                dongu
+                    eger u(pb3) >= u(pb_cap)
+                        kir
+                    son
+                    bv3: b32 = act_b[pb3]
+                    bvr3: *IrVReg = *IrVReg(be(f.vregs, u(bv3) * boyut(IrVReg)))
+                    bw3: b64 = v_weight[u(bv3)]
+                    eger u(bw3) < u(best_w)
+                        best_w = bw3
+                        best_end = bvr3.end
+                        spill_tip = 2
+                        spill_idx = pb3
+                    yoksa
+                        eger bw3 == best_w ve u(bvr3.end) > u(best_end)
+                            best_w = bw3
+                            best_end = bvr3.end
+                            spill_tip = 2
+                            spill_idx = pb3
+                        son
+                    son
+                    pb3 = pb3 + 1
+                son
+            son
+
+            eger spill_tip == 1
+                old_v: b32 = act_a[spill_idx]
+                old_vr: *IrVReg = *IrVReg(be(f.vregs, u(old_v) * boyut(IrVReg)))
+                cvr.phys = old_vr.phys
+                old_vr.phys = 255
+                old_vr.spill_off = ir_slot_ayir(f, 8, 8)
+                act_a[spill_idx] = cv
+            yoksa
+                eger spill_tip == 2
+                    old_v2: b32 = act_b[spill_idx]
+                    old_vr2: *IrVReg = *IrVReg(be(f.vregs, u(old_v2) * boyut(IrVReg)))
+                    cvr.phys = old_vr2.phys
+                    old_vr2.phys = 255
+                    old_vr2.spill_off = ir_slot_ayir(f, 8, 8)
+                    act_b[spill_idx] = cv
+                yoksa
+                    cvr.phys = 255
+                    cvr.spill_off = ir_slot_ayir(f, 8, 8)
+                son
+            son
+        son
+        oi = oi + 1
+    son
+
+    birak act_a
+    birak act_b
+    birak pb_regs
+    birak order
+    birak v_weight
+    dondur 0
+son
+
+-- ---------------- x86-64 Kod Uretimi (enc.zr uzerinden) ----------------
+
+fonk b8 vreg_phys(f: *IrFunc, v: b32)
+    eger v == 0
+        dondur 255
+    son
+    vr: *IrVReg = *IrVReg(be(f.vregs, u(v) * boyut(IrVReg)))
+    dondur vr.phys
+son
+
+fonk b64 vreg_slot(f: *IrFunc, v: b32)
+    vr: *IrVReg = *IrVReg(be(f.vregs, u(v) * boyut(IrVReg)))
+    dondur f.slot_base + vr.spill_off
+son
+
+fonk b8 vreg_yukle(f: *IrFunc, out: *enc.Tampon, v: b32, scratch: b8)
+    pr: b8 = vreg_phys(f, v)
+    eger pr != 255
+        dondur pr
+    son
+    enc.enc_ldzx(out, 8, scratch, enc.Kayit.RBP, 0 - vreg_slot(f, v))
+    dondur scratch
+son
+
+fonk b8 vreg_hedef(f: *IrFunc, v: b32, scratch: b8)
+    pr: b8 = vreg_phys(f, v)
+    eger pr != 255
+        dondur pr
+    son
+    dondur scratch
+son
+
+fonk b32 vreg_kaydet(f: *IrFunc, out: *enc.Tampon, v: b32, src: b8)
+    eger v == 0
+        dondur 0
+    son
+    pr: b8 = vreg_phys(f, v)
+    eger pr != 255
+        eger pr != src
+            enc.enc_movrr(out, pr, src)
+        son
+        dondur 0
+    son
+    enc.enc_str(out, 8, enc.Kayit.RBP, 0 - vreg_slot(f, v), src)
+    dondur 0
+son
+
+fonk b32 emit_alu_i_opt(out: *enc.Tampon, subop: b8, r: b8, imm: b64)
+    eger i8_sigar(imm) == 1
+        enc.enc_alu_i8(out, subop, r, b8(imm @ 255))
+    yoksa
+        enc.enc_alu_i(out, subop, r, imm)
+    son
+    dondur 0
+son
+
+fonk b32 emit_epilogue(f: *IrFunc, out: *enc.Tampon)
+    eger f.push_cnt == 0
+        enc.enc_leave(out)
+        enc.enc_ret(out)
+        dondur 0
+    son
+    enc.enc_lea_b(out, enc.Kayit.RSP, enc.Kayit.RBP, 0 - u(f.push_cnt) * 8)
+    pa: b64 = 5
+    dongu
+        eger pa == 0
+            kir
+        son
+        pa = pa - 1
+        bit: b8 = b8(1 // pa)
+        eger (f.push_mask @ bit) != 0
+            enc.enc_pop_r(out, pool_a_reg(pa))
+        son
+    son
+    enc.enc_pop_r(out, enc.Kayit.RBP)
+    enc.enc_ret(out)
+    dondur 0
+son
+
+fonk b32 emit_bin_comm(f: *IrFunc, out: *enc.Tampon, opc: b8, is_mul: b32, dst: b32, s1: b32, s2: b32)
+    r1: b8 = vreg_yukle(f, out, s1, enc.Kayit.R10)
+    r2: b8 = vreg_yukle(f, out, s2, enc.Kayit.R11)
+    dr: b8 = vreg_hedef(f, dst, enc.Kayit.R10)
+    eger opc == 1 ve is_mul == 0 ve dr != r1 ve dr != r2 ve ((r2 @ 7) != 4 veya (r1 @ 7) != 4)
+        eger (r2 @ 7) != 4
+            enc.enc_lea_sib(out, dr, r1, r2, 1, 0)
+        yoksa
+            enc.enc_lea_sib(out, dr, r2, r1, 1, 0)
+        son
+    yoksa
+        eger dr == r2 ve dr != r1
+            eger is_mul == 1
+                enc.enc_imul_rr(out, dr, r1)
+            yoksa
+                enc.enc_alu_rr(out, opc, dr, r1)
+            son
+        yoksa
+            eger dr != r1
+                enc.enc_movrr(out, dr, r1)
+            son
+            eger is_mul == 1
+                enc.enc_imul_rr(out, dr, r2)
+            yoksa
+                enc.enc_alu_rr(out, opc, dr, r2)
+            son
+        son
+    son
+    vreg_kaydet(f, out, dst, dr)
+    dondur 0
+son
+
+-- ---------------- Satirici (satic) acma gecisi ----------------
+
+umumi fonk b8 ir_yaprak_mi(f: *IrFunc)
+    eger f == bos
+        dondur 0
+    son
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(f.inst_say)
+            kir
+        son
+        op: b8 = ir_al(f, k).op
+        eger op == IrOp.IR_CALL veya op == IrOp.IR_SYSCALL
+            dondur 0
+        son
+        k = k + 1
+    son
+    dondur 1
+son
+
+fonk b32 ir_remap_inst(ni: *IrInst, vbase: b32)
+    eger ni.dst != 0
+        ni.dst = ni.dst + vbase
+    son
+    eger ni.dst2 != 0
+        ni.dst2 = ni.dst2 + vbase
+    son
+    eger ni.s1 != 0
+        ni.s1 = ni.s1 + vbase
+    son
+    eger ni.s2 != 0
+        ni.s2 = ni.s2 + vbase
+    son
+    eger ni.s3 != 0
+        ni.s3 = ni.s3 + vbase
+    son
+    dondur 0
+son
+
+fonk b32 ir_inst_kopyala(dst_f: *IrFunc, ci: *IrInst)
+    ni: *IrInst = ir_ekle(dst_f, ci.op)
+    ni.bayt = ci.bayt
+    ni.extra = ci.extra
+    ni.fix_tur = ci.fix_tur
+    ni.dst = ci.dst
+    ni.dst2 = ci.dst2
+    ni.s1 = ci.s1
+    ni.s2 = ci.s2
+    ni.s3 = ci.s3
+    ni.imm = ci.imm
+    ni.off = ci.off
+    ni.fix_ptr = ci.fix_ptr
+    ni.fix_off = ci.fix_off
+    dondur 0
+son
+
+fonk b64 ir_hedef_bul(fn_ptrs: *b64, fn_say: b64, hedef: b64)
+    i: b64 = 0
+    dongu
+        eger u(i) >= u(fn_say)
+            kir
+        son
+        eger fn_ptrs[i] == hedef
+            dondur i
+        son
+        i = i + 1
+    son
+    dondur 0 - 1
+son
+
+-- En az bir cagri acildiysa yeni *IrFunc doner; hic degismediyse bos doner.
+umumi fonk *IrFunc ir_satic_ac(f: *IrFunc, ben_ptr: b64, fn_ptrs: *b64, fn_irs: *b64, fn_mod: *b8, fn_yaprak: *b8, fn_say: b64)
+    eger f == bos
+        dondur bos
+    son
+    dst_f: *IrFunc = ir_olustur()
+    dst_f.vreg_say = f.vreg_say
+    dst_f.lbl_say = f.lbl_say
+    dst_f.stack_bytes = f.stack_bytes
+    arg_v: *b32 = yeni b32[16]
+    arg_pos: *b64 = yeni b64[16]
+    sifir_b32_dizi(arg_v, 16)
+    sifir_b64_dizi(arg_pos, 16)
+    acma_say: b64 = 0
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(f.inst_say)
+            kir
+        son
+        it: *IrInst = ir_al(f, k)
+        op: b8 = it.op
+        eger op == IrOp.IR_NOP
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_ARG
+            ir_inst_kopyala(dst_f, it)
+            eger u(it.extra) < 16
+                arg_v[u(it.extra)] = it.s1
+                arg_pos[u(it.extra)] = dst_f.inst_say
+            son
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_CALL
+            acildi: b8 = 0
+            acnt: b64 = it.imm
+            eger it.s1 == 0 ve it.fix_ptr != 0 ve it.fix_ptr != ben_ptr ve u(acnt) <= 16 ve u(acma_say) < 32
+                hi: b64 = ir_hedef_bul(fn_ptrs, fn_say, it.fix_ptr)
+                eger hi != (0 - 1)
+                    hm: b8 = fn_mod[hi]
+                    callee: *IrFunc = *IrFunc(fn_irs[hi])
+                    uygun: b8 = 0
+                    eger callee != bos ve u(callee.inst_say) > 0 ve u(dst_f.inst_say) + u(callee.inst_say) <= 4096
+                        eger hm == 1 ve u(callee.inst_say) <= 256
+                            uygun = 1
+                        yoksa
+                            eger hm == 0 ve fn_yaprak[hi] == 1 ve u(callee.inst_say) <= 24 ve u(callee.stack_bytes) <= 64
+                                uygun = 1
+                            son
+                        son
+                    son
+                    eger uygun == 1
+                        arg_ok: b8 = 1
+                        ai: b64 = 0
+                        dongu
+                            eger u(ai) >= u(acnt)
+                                kir
+                            son
+                            eger arg_pos[ai] == 0
+                                arg_ok = 0
+                                kir
+                            son
+                            ai = ai + 1
+                        son
+                        eger arg_ok == 1
+                            ac: b64 = 0
+                            dongu
+                                eger u(ac) >= u(acnt)
+                                    kir
+                                son
+                                ir_al(dst_f, arg_pos[ac] - 1).op = IrOp.IR_NOP
+                                ac = ac + 1
+                            son
+                            sifir_b64_dizi(arg_pos, 16)
+                            vbase: b32 = 0
+                            eger u(dst_f.vreg_say) > 0 ve u(callee.vreg_say) > 1
+                                vbase = b32(dst_f.vreg_say - 1)
+                                dst_f.vreg_say = dst_f.vreg_say + (callee.vreg_say - 1)
+                            son
+                            lbase: b64 = dst_f.lbl_say
+                            exit_lbl: b64 = lbase + callee.lbl_say
+                            dst_f.lbl_say = exit_lbl + 1
+                            slot_off: b64 = 0
+                            eger u(callee.stack_bytes) > 0
+                                slot_off = ir_hizala(dst_f.stack_bytes, 16)
+                                dst_f.stack_bytes = slot_off + ir_hizala(callee.stack_bytes, 16)
+                            son
+                            olu: b8 = 0
+                            exit_say: b64 = 0
+                            son_jmp_idx: b64 = 0
+                            son_jmp_var: b8 = 0
+                            j: b64 = 0
+                            dongu
+                                eger u(j) >= u(callee.inst_say)
+                                    kir
+                                son
+                                ci: *IrInst = ir_al(callee, j)
+                                cop: b8 = ci.op
+                                eger cop == IrOp.IR_NOP
+                                    j = j + 1
+                                    devam
+                                son
+                                eger cop == IrOp.IR_LABEL
+                                    olu = 0
+                                    ir_emit_label(dst_f, ci.imm + lbase)
+                                    son_jmp_var = 0
+                                    j = j + 1
+                                    devam
+                                son
+                                eger olu == 1
+                                    j = j + 1
+                                    devam
+                                son
+                                eger cop == IrOp.IR_PARAM
+                                    pd: b32 = 0
+                                    eger ci.dst != 0
+                                        pd = ci.dst + vbase
+                                        pidx: b64 = u(ci.extra)
+                                        eger u(pidx) < u(acnt)
+                                            ir_emit_mov(dst_f, pd, arg_v[pidx])
+                                        yoksa
+                                            ir_emit_movi(dst_f, pd, 0)
+                                        son
+                                    son
+                                    son_jmp_var = 0
+                                    j = j + 1
+                                    devam
+                                son
+                                eger cop == IrOp.IR_RET
+                                    eger it.dst != 0 ve ci.s1 != 0
+                                        ir_emit_mov(dst_f, it.dst, ci.s1 + vbase)
+                                    son
+                                    eger it.extra == 2 ve it.dst2 != 0 ve ci.extra == 2 ve ci.s2 != 0
+                                        ir_emit_mov(dst_f, it.dst2, ci.s2 + vbase)
+                                    son
+                                    son_jmp_idx = dst_f.inst_say
+                                    ir_emit_jmp(dst_f, exit_lbl)
+                                    exit_say = exit_say + 1
+                                    son_jmp_var = 1
+                                    olu = 1
+                                    j = j + 1
+                                    devam
+                                son
+                                ir_inst_kopyala(dst_f, ci)
+                                ni: *IrInst = ir_al(dst_f, dst_f.inst_say - 1)
+                                ir_remap_inst(ni, vbase)
+                                eger cop == IrOp.IR_JMP veya cop == IrOp.IR_JZ veya cop == IrOp.IR_JNZ veya cop == IrOp.IR_JCC veya cop == IrOp.IR_JCCI
+                                    ni.imm = ni.imm + lbase
+                                son
+                                eger cop == IrOp.IR_LEA_STACK veya cop == IrOp.IR_LOAD_STACK veya cop == IrOp.IR_STORE_STACK
+                                    ni.off = ni.off + slot_off
+                                son
+                                eger cop == IrOp.IR_JMP
+                                    olu = 1
+                                son
+                                son_jmp_var = 0
+                                j = j + 1
+                            son
+                            eger u(exit_say) > 0
+                                eger son_jmp_var == 1
+                                    ir_al(dst_f, son_jmp_idx).op = IrOp.IR_NOP
+                                son
+                                eger u(exit_say) > 1 veya son_jmp_var == 0
+                                    ir_emit_label(dst_f, exit_lbl)
+                                son
+                            son
+                            acma_say = acma_say + 1
+                            acildi = 1
+                        son
+                    son
+                son
+            son
+            eger acildi == 0
+                ir_inst_kopyala(dst_f, it)
+                sifir_b64_dizi(arg_pos, 16)
+            son
+            k = k + 1
+            devam
+        son
+        ir_inst_kopyala(dst_f, it)
+        eger op_bariyer_mi(op) == 1
+            sifir_b64_dizi(arg_pos, 16)
+        son
+        k = k + 1
+    son
+    birak arg_v
+    birak arg_pos
+    eger acma_say == 0
+        ir_sil(dst_f)
+        dondur bos
+    son
+    dondur dst_f
+son
+
+umumi fonk b32 ir_derle_opt(f: *IrFunc, out: *enc.Tampon, opt_acik: b8)
+    eger opt_acik == 1
+        ir_optimize(f)
+    son
+    ir_regalloc(f)
+
+    push_bytes: b64 = u(f.push_cnt) * 8
+    total_aligned: b64 = ir_hizala(push_bytes + f.stack_bytes, 16)
+    f.frame_sz = total_aligned - push_bytes
+    f.slot_base = push_bytes
+
+    -- Prologue (Ders #5: yalnizca kullanilan callee-saved yazmaclar)
+    enc.enc_push_r(out, enc.Kayit.RBP)
+    enc.enc_movrr(out, enc.Kayit.RBP, enc.Kayit.RSP)
+    pa0: b64 = 0
+    dongu
+        eger u(pa0) >= 5
+            kir
+        son
+        bit0: b8 = b8(1 // pa0)
+        eger (f.push_mask @ bit0) != 0
+            enc.enc_push_r(out, pool_a_reg(pa0))
+        son
+        pa0 = pa0 + 1
+    son
+    eger u(f.frame_sz) > 0
+        emit_alu_i_opt(out, 5, enc.Kayit.RSP, f.frame_sz)
+    son
+
+    -- Etiket ve ic fixup tablolari
+    lbl_cap: b64 = f.lbl_say
+    eger lbl_cap == 0
+        lbl_cap = 1
+    son
+    lbl_off: *b64 = yeni b64[lbl_cap]
+    sifir_b64_dizi(lbl_off, lbl_cap)
+    fix_cap: b64 = f.inst_say + 16
+    fix_pos: *b64 = yeni b64[fix_cap]
+    fix_lbl: *b64 = yeni b64[fix_cap]
+    fix_say: b64 = 0
+
+    arg_v: *b32 = yeni b32[16]
+    sifir_b32_dizi(arg_v, 16)
+
+    k: b64 = 0
+    dongu
+        eger u(k) >= u(f.inst_say)
+            kir
+        son
+        it: *IrInst = ir_al(f, k)
+        op: b8 = it.op
+
+        eger op == IrOp.IR_NOP
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_LABEL
+            lbl_off[it.imm] = out.uzunluk
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_PARAM
+            pi: b64 = u(it.extra)
+            eger u(pi) < 6
+                vreg_kaydet(f, out, it.dst, sysv_arg_reg(pi))
+            yoksa
+                drp: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+                enc.enc_ldzx(out, 8, drp, enc.Kayit.RBP, 16 + (pi - 6) * 8)
+                vreg_kaydet(f, out, it.dst, drp)
+            son
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_MOV
+            r1m: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            vreg_kaydet(f, out, it.dst, r1m)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_MOVI
+            drm: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            enc.enc_mov_i(out, drm, it.imm)
+            vreg_kaydet(f, out, it.dst, drm)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_ADD
+            emit_bin_comm(f, out, 1, 0, it.dst, it.s1, it.s2)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_MUL
+            emit_bin_comm(f, out, 0, 1, it.dst, it.s1, it.s2)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_AND
+            emit_bin_comm(f, out, 33, 0, it.dst, it.s1, it.s2)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_OR
+            emit_bin_comm(f, out, 9, 0, it.dst, it.s1, it.s2)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_XOR
+            emit_bin_comm(f, out, 49, 0, it.dst, it.s1, it.s2)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_SUB
+            r1s: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            r2s: b8 = vreg_yukle(f, out, it.s2, enc.Kayit.R11)
+            drs: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            eger drs == r2s ve drs != r1s
+                enc.enc_movrr(out, enc.Kayit.R11, r2s)
+                r2s = enc.Kayit.R11
+            son
+            eger drs != r1s
+                enc.enc_movrr(out, drs, r1s)
+            son
+            enc.enc_alu_rr(out, 41, drs, r2s)
+            vreg_kaydet(f, out, it.dst, drs)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_ADDI
+            r1a: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            dra: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            eger dra != r1a
+                enc.enc_lea_b(out, dra, r1a, it.imm)
+            yoksa
+                emit_alu_i_opt(out, 0, dra, it.imm)
+            son
+            vreg_kaydet(f, out, it.dst, dra)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_MULI
+            r1mi: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            drmi: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            eger i32_sigar(it.imm) == 1
+                enc.carp_yys(out, drmi, r1mi, it.imm)
+            yoksa
+                enc.enc_mov_i(out, enc.Kayit.R11, it.imm)
+                eger drmi != r1mi
+                    enc.enc_movrr(out, drmi, r1mi)
+                son
+                enc.enc_imul_rr(out, drmi, enc.Kayit.R11)
+            son
+            vreg_kaydet(f, out, it.dst, drmi)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_ANDI
+            r1an: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            dran: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            eger dran != r1an
+                enc.enc_movrr(out, dran, r1an)
+            son
+            emit_alu_i_opt(out, 4, dran, it.imm)
+            vreg_kaydet(f, out, it.dst, dran)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_SHL veya op == IrOp.IR_SHR veya op == IrOp.IR_SAR
+            sub_cl: b8 = 4
+            eger op == IrOp.IR_SHR
+                sub_cl = 5
+            son
+            eger op == IrOp.IR_SAR
+                sub_cl = 7
+            son
+            r1sh: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            r2sh: b8 = vreg_yukle(f, out, it.s2, enc.Kayit.R11)
+            enc.enc_movrr(out, enc.Kayit.RCX, r2sh)
+            drsh: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            eger drsh != r1sh
+                enc.enc_movrr(out, drsh, r1sh)
+            son
+            enc.enc_shift_cl(out, sub_cl, drsh)
+            vreg_kaydet(f, out, it.dst, drsh)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_SHLI veya op == IrOp.IR_SHRI veya op == IrOp.IR_SARI
+            sub_si: b8 = 4
+            eger op == IrOp.IR_SHRI
+                sub_si = 5
+            son
+            eger op == IrOp.IR_SARI
+                sub_si = 7
+            son
+            r1si: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            drsi: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            eger drsi != r1si
+                enc.enc_movrr(out, drsi, r1si)
+            son
+            enc.enc_shift_i8(out, sub_si, drsi, b8(it.imm @ 63))
+            vreg_kaydet(f, out, it.dst, drsi)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_SDIV veya op == IrOp.IR_UDIV veya op == IrOp.IR_SMOD veya op == IrOp.IR_UMOD
+            r1d: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.RAX)
+            r2d: b8 = vreg_yukle(f, out, it.s2, enc.Kayit.R10)
+            eger r1d != enc.Kayit.RAX
+                enc.enc_movrr(out, enc.Kayit.RAX, r1d)
+            son
+            eger op == IrOp.IR_SDIV veya op == IrOp.IR_SMOD
+                enc.enc_cqo(out)
+                enc.enc_idiv_r(out, r2d)
+            yoksa
+                enc.enc_xor32(out, enc.Kayit.RDX, enc.Kayit.RDX)
+                enc.enc_div_r(out, r2d)
+            son
+            eger op == IrOp.IR_SMOD veya op == IrOp.IR_UMOD
+                vreg_kaydet(f, out, it.dst, enc.Kayit.RDX)
+            yoksa
+                vreg_kaydet(f, out, it.dst, enc.Kayit.RAX)
+            son
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_NEG
+            r1n: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            drn: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            eger drn != r1n
+                enc.enc_movrr(out, drn, r1n)
+            son
+            enc.enc_neg_r(out, drn)
+            vreg_kaydet(f, out, it.dst, drn)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_NOT
+            r1nt: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            drnt: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            eger drnt != r1nt
+                enc.enc_movrr(out, drnt, r1nt)
+            son
+            enc.enc_not_r(out, drnt)
+            vreg_kaydet(f, out, it.dst, drnt)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_LNOT
+            r1ln: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            drln: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            enc.enc_test_r(out, r1ln)
+            enc.enc_setcc_al(out, 148)
+            enc.enc_movzx_r(out, 1, drln, enc.Kayit.RAX)
+            vreg_kaydet(f, out, it.dst, drln)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_ZEXT
+            r1z: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            drz: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            enc.enc_movzx_r(out, it.bayt, drz, r1z)
+            vreg_kaydet(f, out, it.dst, drz)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_CMP_SET
+            r1c: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            r2c: b8 = vreg_yukle(f, out, it.s2, enc.Kayit.R11)
+            drc: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            enc.enc_alu_rr(out, 57, r1c, r2c)
+            enc.enc_setcc_al(out, it.extra)
+            enc.enc_movzx_r(out, 1, drc, enc.Kayit.RAX)
+            vreg_kaydet(f, out, it.dst, drc)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_LOAD
+            rbl: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            drl: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            enc.enc_ldzx(out, it.bayt, drl, rbl, it.off)
+            vreg_kaydet(f, out, it.dst, drl)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_STORE
+            rbs: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            rvs: b8 = vreg_yukle(f, out, it.s2, enc.Kayit.R11)
+            enc.enc_str(out, it.bayt, rbs, it.off, rvs)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_LOAD_SIB
+            rbsl: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            risl: b8 = vreg_yukle(f, out, it.s2, enc.Kayit.R11)
+            drsl: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            enc.enc_ldzx_sib(out, it.bayt, drsl, rbsl, risl, it.extra, it.off)
+            vreg_kaydet(f, out, it.dst, drsl)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_STORE_SIB
+            rbss: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            riss: b8 = vreg_yukle(f, out, it.s2, enc.Kayit.R11)
+            rvss: b8 = vreg_phys(f, it.s3)
+            sav_ss: b32 = 0
+            eger rvss == 255
+                sc_ss: b8 = enc.Kayit.R10
+                eger rbss == enc.Kayit.R10
+                    eger riss != enc.Kayit.R11
+                        sc_ss = enc.Kayit.R11
+                    yoksa
+                        sc_ss = enc.Kayit.RAX
+                        enc.enc_push_r(out, enc.Kayit.RAX)
+                        sav_ss = 1
+                    son
+                son
+                rvss = vreg_yukle(f, out, it.s3, sc_ss)
+            son
+            enc.enc_str_sib(out, it.bayt, rbss, riss, it.extra, it.off, rvss)
+            eger sav_ss == 1
+                enc.enc_pop_r(out, enc.Kayit.RAX)
+            son
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_LEA_SIB
+            rbls: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            rils: b8 = vreg_yukle(f, out, it.s2, enc.Kayit.R11)
+            drls: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            enc.enc_lea_sib(out, drls, rbls, rils, it.extra, it.off)
+            vreg_kaydet(f, out, it.dst, drls)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_ADD_MEM_SIB
+            rbam: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            riam: b8 = vreg_yukle(f, out, it.s2, enc.Kayit.R11)
+            rvam: b8 = vreg_phys(f, it.s3)
+            sav_am: b32 = 0
+            eger rvam == 255
+                sc_am: b8 = enc.Kayit.R10
+                eger rbam == enc.Kayit.R10
+                    eger riam != enc.Kayit.R11
+                        sc_am = enc.Kayit.R11
+                    yoksa
+                        sc_am = enc.Kayit.RAX
+                        enc.enc_push_r(out, enc.Kayit.RAX)
+                        sav_am = 1
+                    son
+                son
+                rvam = vreg_yukle(f, out, it.s3, sc_am)
+            son
+            enc.enc_alu_mr_sib(out, it.bayt, 1, rbam, riam, it.extra, it.off, rvam)
+            eger sav_am == 1
+                enc.enc_pop_r(out, enc.Kayit.RAX)
+            son
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_LOAD_GLOBAL
+            drlg: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            rlg: b64 = enc.enc_ldgzx(out, it.bayt, drlg)
+            ir_fix_ekle(f, it.fix_tur, rlg, it.fix_ptr, it.fix_off)
+            vreg_kaydet(f, out, it.dst, drlg)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_LEA_REL
+            drlr: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            rlr: b64 = enc.enc_lea_rel(out, drlr)
+            ir_fix_ekle(f, it.fix_tur, rlr, it.fix_ptr, it.fix_off)
+            vreg_kaydet(f, out, it.dst, drlr)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_LEA_STACK
+            drlst: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            enc.enc_lea_b(out, drlst, enc.Kayit.RBP, 0 - (f.slot_base + it.off))
+            vreg_kaydet(f, out, it.dst, drlst)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_LOAD_STACK
+            drlsk: b8 = vreg_hedef(f, it.dst, enc.Kayit.R10)
+            enc.enc_ldzx(out, it.bayt, drlsk, enc.Kayit.RBP, 0 - (f.slot_base + it.off))
+            vreg_kaydet(f, out, it.dst, drlsk)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_STORE_STACK
+            rvsk: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            enc.enc_str(out, it.bayt, enc.Kayit.RBP, 0 - (f.slot_base + it.off), rvsk)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_JMP
+            fp: b64 = enc.enc_jmp_l(out)
+            fix_pos[fix_say] = fp
+            fix_lbl[fix_say] = it.imm
+            fix_say = fix_say + 1
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_JZ veya op == IrOp.IR_JNZ
+            r1j: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            enc.enc_test_r(out, r1j)
+            jopc: b8 = 132
+            eger op == IrOp.IR_JNZ
+                jopc = 133
+            son
+            fp2: b64 = enc.enc_jcc_l(out, jopc)
+            fix_pos[fix_say] = fp2
+            fix_lbl[fix_say] = it.imm
+            fix_say = fix_say + 1
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_CMOVCC
+            r1cm: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            eger it.bayt == 0
+                r2cm: b8 = vreg_yukle(f, out, it.s2, enc.Kayit.R11)
+                enc.enc_alu_rr(out, 57, r1cm, r2cm)
+            yoksa
+                eger it.off == 0
+                    enc.enc_test_rr(out, r1cm, r1cm)
+                yoksa
+                    emit_alu_i_opt(out, 7, r1cm, it.off)
+                son
+            son
+            drcm: b8 = vreg_yukle(f, out, it.dst, enc.Kayit.R10)
+            rscm: b8 = vreg_yukle(f, out, it.s3, enc.Kayit.R11)
+            eger drcm != rscm
+                enc.enc_cmovcc_rr(out, it.extra, drcm, rscm)
+            son
+            vreg_kaydet(f, out, it.dst, drcm)
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_JCC
+            r1jc: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            r2jc: b8 = vreg_yukle(f, out, it.s2, enc.Kayit.R11)
+            enc.enc_alu_rr(out, 57, r1jc, r2jc)
+            fp3: b64 = enc.enc_jcc_l(out, it.extra)
+            fix_pos[fix_say] = fp3
+            fix_lbl[fix_say] = it.imm
+            fix_say = fix_say + 1
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_JCCI
+            r1ji: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R10)
+            eger it.off == 0
+                enc.enc_test_r(out, r1ji)
+            yoksa
+                emit_alu_i_opt(out, 7, r1ji, it.off)
+            son
+            fp4: b64 = enc.enc_jcc_l(out, it.extra)
+            fix_pos[fix_say] = fp4
+            fix_lbl[fix_say] = it.imm
+            fix_say = fix_say + 1
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_ARG
+            eger u(it.extra) < 16
+                arg_v[u(it.extra)] = it.s1
+            son
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_CALL
+            acnt: b64 = it.imm
+            pad: b64 = 0
+            stack_arg: b64 = 0
+            eger u(acnt) > 6
+                stack_arg = acnt - 6
+                eger (stack_arg @ 1) == 1
+                    pad = 8
+                    emit_alu_i_opt(out, 5, enc.Kayit.RSP, 8)
+                son
+                si_a: b64 = acnt
+                dongu
+                    eger u(si_a) <= 6
+                        kir
+                    son
+                    si_a = si_a - 1
+                    ra_s: b8 = vreg_yukle(f, out, arg_v[si_a], enc.Kayit.R10)
+                    enc.enc_push_r(out, ra_s)
+                son
+            son
+            -- Dolayli cagri hedefi varsa R11'e al
+            eger it.s1 != 0
+                rf: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.R11)
+                eger rf != enc.Kayit.R11
+                    enc.enc_movrr(out, enc.Kayit.R11, rf)
+                son
+            son
+            ri_a: b64 = 0
+            dongu
+                eger u(ri_a) >= u(acnt) veya u(ri_a) >= 6
+                    kir
+                son
+                rv_a: b8 = vreg_yukle(f, out, arg_v[ri_a], enc.Kayit.R10)
+                treg: b8 = sysv_arg_reg(ri_a)
+                eger rv_a != treg
+                    enc.enc_movrr(out, treg, rv_a)
+                son
+                ri_a = ri_a + 1
+            son
+            eger it.s1 != 0
+                enc.enc_call_r(out, enc.Kayit.R11)
+            yoksa
+                crl: b64 = enc.enc_call_f(out)
+                ir_fix_ekle(f, 1, crl, it.fix_ptr, 0)
+            son
+            eger u(stack_arg) > 0
+                emit_alu_i_opt(out, 0, enc.Kayit.RSP, stack_arg * 8 + pad)
+            son
+            eger it.extra == 2 ve it.dst != 0 ve it.dst2 != 0 ve vreg_phys(f, it.dst) == enc.Kayit.RDX
+                enc.enc_movrr(out, enc.Kayit.R10, enc.Kayit.RAX)
+                vreg_kaydet(f, out, it.dst2, enc.Kayit.RDX)
+                vreg_kaydet(f, out, it.dst, enc.Kayit.R10)
+            yoksa
+                eger it.dst != 0
+                    vreg_kaydet(f, out, it.dst, enc.Kayit.RAX)
+                son
+                eger it.extra == 2 ve it.dst2 != 0
+                    vreg_kaydet(f, out, it.dst2, enc.Kayit.RDX)
+                son
+            son
+            c_clr: b64 = 0
+            dongu
+                eger u(c_clr) >= u(acnt) veya u(c_clr) >= 16
+                    kir
+                son
+                arg_v[c_clr] = 0
+                c_clr = c_clr + 1
+            son
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_SYSCALL
+            scnt: b64 = it.imm
+            syi: b64 = 0
+            dongu
+                eger u(syi) >= u(scnt) veya u(syi) >= 7
+                    kir
+                son
+                sv_a: b8 = vreg_yukle(f, out, arg_v[syi], enc.Kayit.R11)
+                streg: b8 = sys_arg_reg(syi)
+                eger sv_a != streg
+                    enc.enc_movrr(out, streg, sv_a)
+                son
+                syi = syi + 1
+            son
+            enc.enc_syscall(out)
+            eger it.dst != 0
+                vreg_kaydet(f, out, it.dst, enc.Kayit.RAX)
+            son
+            sy_clr: b64 = 0
+            dongu
+                eger u(sy_clr) >= u(scnt) veya u(sy_clr) >= 16
+                    kir
+                son
+                arg_v[sy_clr] = 0
+                sy_clr = sy_clr + 1
+            son
+            k = k + 1
+            devam
+        son
+        eger op == IrOp.IR_RET
+            s2_in_rax: b32 = 0
+            eger it.extra == 2 ve it.s2 != 0 ve vreg_phys(f, it.s2) == enc.Kayit.RAX
+                enc.enc_movrr(out, enc.Kayit.R10, enc.Kayit.RAX)
+                s2_in_rax = 1
+            son
+            eger it.s1 != 0
+                rr1: b8 = vreg_yukle(f, out, it.s1, enc.Kayit.RAX)
+                eger rr1 != enc.Kayit.RAX
+                    enc.enc_movrr(out, enc.Kayit.RAX, rr1)
+                son
+            yoksa
+                enc.enc_xor32(out, enc.Kayit.RAX, enc.Kayit.RAX)
+            son
+            eger it.extra == 2
+                eger s2_in_rax == 1
+                    enc.enc_movrr(out, enc.Kayit.RDX, enc.Kayit.R10)
+                yoksa
+                    eger it.s2 != 0
+                        rr2: b8 = vreg_yukle(f, out, it.s2, enc.Kayit.RDX)
+                        eger rr2 != enc.Kayit.RDX
+                            enc.enc_movrr(out, enc.Kayit.RDX, rr2)
+                        son
+                    yoksa
+                        enc.enc_xor32(out, enc.Kayit.RDX, enc.Kayit.RDX)
+                    son
+                son
+            son
+            emit_epilogue(f, out)
+            k = k + 1
+            devam
+        son
+
+        k = k + 1
+    son
+
+    -- Ic etiket yamalarini kapat
+    fx_i: b64 = 0
+    dongu
+        eger u(fx_i) >= u(fix_say)
+            kir
+        son
+        pos_f: b64 = fix_pos[fx_i]
+        hed_f: b64 = lbl_off[fix_lbl[fx_i]]
+        fark: b64 = i(hed_f) - i(pos_f + 4)
+        enc.yama_i32(out, pos_f, fark)
+        fx_i = fx_i + 1
+    son
+
+    birak arg_v
+    birak fix_pos
+    birak fix_lbl
+    birak lbl_off
+    dondur 1
+son
+
+umumi fonk b32 ir_derle(f: *IrFunc, out: *enc.Tampon)
+    dondur ir_derle_opt(f, out, 1)
+son

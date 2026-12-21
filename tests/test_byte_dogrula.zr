@@ -1,0 +1,274 @@
+ekle "core/memory"
+
+yapi Kutu
+    a: b8
+    b: b32
+    c: b16
+    d: b64
+    e: b8
+son
+
+fonk b64 bariyer(x: b64)
+    dondur (x * 3 + 7) # 0x55
+son
+
+fonk (b64, b64) cift_uret(x: b64)
+    dondur 0x1122334455667788 # x, 0x090A0B0C0D0E0F10 + x
+son
+
+fonk b32 test_endian_ve_muhafiz()
+    buf: *b8 = yeni b8[32]
+    memory.dlr(buf, 170, 32)
+
+    p16: *b16 = *b16(be(buf, 4))
+    p16[0] = 0x1234
+    eger buf[3] != 170 veya buf[4] != 0x34 veya buf[5] != 0x12 veya buf[6] != 170
+        birak buf
+        dondur 1
+    son
+
+    p32: *b32 = *b32(be(buf, 8))
+    p32[0] = 0x11223344
+    eger buf[7] != 170 veya buf[8] != 0x44 veya buf[9] != 0x33 veya buf[10] != 0x22 veya buf[11] != 0x11 veya buf[12] != 170
+        birak buf
+        dondur 2
+    son
+
+    p64: *b64 = *b64(be(buf, 16))
+    p64[0] = 0x0102030405060708
+    eger buf[15] != 170 veya buf[24] != 170
+        birak buf
+        dondur 3
+    son
+    i0: b64 = 0
+    dongu
+        eger i0 == 8
+            kir
+        son
+        eger buf[16 + i0] != b8(8 - i0)
+            birak buf
+            dondur 4
+        son
+        i0 = i0 + 1
+    son
+    eger bc(be(buf, 24), 1)[0] != 1 veya be(buf, 23)[0] != 1
+        birak buf
+        dondur 5
+    son
+
+    p64[0] = b64(0) - 5
+    eger buf[15] != 170 veya buf[16] != 251 veya buf[17] != 255 veya buf[23] != 255 veya buf[24] != 170
+        birak buf
+        dondur 6
+    son
+
+    birak buf
+    dondur 0
+son
+
+fonk b32 test_yapi_hiza()
+    k: *Kutu = yeni Kutu
+    ham: *b8 = *b8(k)
+    bsz: b64 = boyut(Kutu)
+    memory.sfa(ham, bsz)
+
+    k.a = 0xA1
+    k.b = 0xB1B2B3B4
+    k.c = 0xC1C2
+    k.d = 0xD1D2D3D4D5D6D7D8
+    k.e = 0xE1
+
+    ob: b64 = b64(adres(k.b)) - b64(ham)
+    oc: b64 = b64(adres(k.c)) - b64(ham)
+    od: b64 = b64(adres(k.d)) - b64(ham)
+    oe: b64 = b64(adres(k.e)) - b64(ham)
+
+    eger ob < 1 veya oc < ob + 4 veya od < oc + 2 veya oe < od + 8 veya bsz < oe + 1
+        birak k
+        dondur 11
+    son
+    eger k.a != 0xA1 veya k.b != 0xB1B2B3B4 veya k.c != 0xC1C2 veya k.d != 0xD1D2D3D4D5D6D7D8 veya k.e != 0xE1
+        birak k
+        dondur 12
+    son
+    eger ham[0] != 0xA1 veya be(ham, ob)[0] != 0xB4 veya be(ham, ob)[3] != 0xB1
+        birak k
+        dondur 13
+    son
+    eger be(ham, oc)[0] != 0xC2 veya be(ham, oc)[1] != 0xC1
+        birak k
+        dondur 14
+    son
+    eger be(ham, od)[0] != 0xD8 veya be(ham, od)[7] != 0xD1 veya be(ham, oe)[0] != 0xE1
+        birak k
+        dondur 15
+    son
+
+    birak k
+    dondur 0
+son
+
+fonk b32 test_sib_ve_baski()
+    d1: *b8 = yeni b8[600]
+    d2b: *b8 = yeni b8[600]
+    d4b: *b8 = yeni b8[600]
+    d8b: *b8 = yeni b8[600]
+    memory.dlr(d1, 204, 600)
+    memory.dlr(d2b, 204, 600)
+    memory.dlr(d4b, 204, 600)
+    memory.dlr(d8b, 204, 600)
+
+    d2: *b16 = *b16(d2b)
+    d4: *b32 = *b32(d4b)
+    d8: *b64 = *b64(d8b)
+
+    d1[127] = 0x5A
+    d1[128] = 0xA5
+    d1[260] = 0x7E
+
+    v0: b64 = 1
+    v1: b64 = 2
+    v2: b64 = 3
+    i0: b64 = 0
+    dongu
+        eger i0 == 30
+            kir
+        son
+        d1[i0] = b8(i0 + 1)
+        d1[i0 + 300] = b8(i0 + 101)
+        d2[i0] = b16(0x1000 + i0)
+        d2[i0 + 70] = b16(0x2000 + i0)
+        d4[i0] = b32(0x10203000 + i0)
+        d4[i0 + 40] = b32(0x40506000 + i0)
+        d8[i0] = b64(0x0102030405060000) + i0
+        d8[i0 + 33] = b64(0x1122334455660000) + i0
+        v0 = bariyer(v0 + i0)
+        v1 = bariyer(v1 + v0)
+        v2 = bariyer(v2 + v1)
+        i0 = i0 + 1
+    son
+
+    eger d1[30] != 204 veya d1[126] != 204 veya d1[127] != 0x5A veya d1[128] != 0xA5 veya d1[129] != 204
+        dondur 21
+    son
+    eger d1[259] != 204 veya d1[260] != 0x7E veya d1[261] != 204 veya d1[299] != 204 veya d1[330] != 204
+        dondur 22
+    son
+    eger d2b[60] != 204 veya d2b[139] != 204 veya d2b[200] != 204
+        dondur 23
+    son
+    eger d4b[120] != 204 veya d4b[159] != 204 veya d4b[280] != 204
+        dondur 24
+    son
+    eger d8b[240] != 204 veya d8b[263] != 204 veya d8b[504] != 204
+        dondur 25
+    son
+
+    i0 = 0
+    dongu
+        eger i0 == 30
+            kir
+        son
+        eger d1[i0] != b8(i0 + 1) veya d1[i0 + 300] != b8(i0 + 101)
+            dondur 26
+        son
+        eger d2[i0] != b16(0x1000 + i0) veya d2[i0 + 70] != b16(0x2000 + i0)
+            dondur 27
+        son
+        eger d4[i0] != b32(0x10203000 + i0) veya d4[i0 + 40] != b32(0x40506000 + i0)
+            dondur 28
+        son
+        eger d8[i0] != b64(0x0102030405060000) + i0 veya d8[i0 + 33] != b64(0x1122334455660000) + i0
+            dondur 29
+        son
+        i0 = i0 + 1
+    son
+
+    eger v0 == 0 ve v1 == 0 ve v2 == 0
+        dondur 30
+    son
+    dondur 0
+son
+
+fonk b32 dokuz_arg(a0: b8, a1: b16, a2: b32, a3: b64, a4: b8, a5: b16, a6: b32, a7: b64, a8: b8)
+    eger a0 != 0x11
+        dondur 41
+    son
+    eger a1 != 0x2233
+        dondur 42
+    son
+    eger b64(a2) != 0x44556677
+        dondur 43
+    son
+    eger a3 != 0x0102030405060708
+        dondur 44
+    son
+    eger a4 != 0x55
+        dondur 45
+    son
+    eger a5 != 0x6677
+        dondur 46
+    son
+    eger b64(a6) != 0x8899AABB
+        dondur 47
+    son
+    eger a7 != 0x090A0B0C0D0E0F10
+        dondur 48
+    son
+    eger a8 != 0x99
+        dondur 49
+    son
+    dondur 0
+son
+
+fonk b32 test_rodata_ve_bel()
+    s = "ZERA\n\t\\"
+    eger s.uzunluk != 7
+        dondur 61
+    son
+    eger s[0] != 90 veya s[1] != 69 veya s[2] != 82 veya s[3] != 65 veya s[4] != 10 veya s[5] != 9 veya s[6] != 92 veya s[7] != 0
+        dondur 62
+    son
+    a: *b8 = yeni b8[16]
+    b: *b8 = yeni b8[16]
+    memory.dlr(a, 0x3C, 16)
+    memory.kop(b, a, 16)
+    eger memory.karsi(a, b, 16) != 0
+        dondur 63
+    son
+    b[15] = 0x3D
+    eger memory.karsi(b, a, 16) != 1
+        dondur 64
+    son
+    memory.sfa(b, 16)
+    eger b[0] != 0 veya b[15] != 0
+        dondur 65
+    son
+    birak a
+    birak b
+    dondur 0
+son
+
+fonk b32 ana()
+    r: b32 = test_endian_ve_muhafiz()
+    eger r != 0
+        dondur r
+    son
+    r = test_yapi_hiza()
+    eger r != 0
+        dondur r
+    son
+    r = test_sib_ve_baski()
+    eger r != 0
+        dondur r
+    son
+    r = dokuz_arg(0x11, 0x2233, 0x44556677, 0x0102030405060708, 0x55, 0x6677, 0x8899AABB, 0x090A0B0C0D0E0F10, 0x99)
+    eger r != 0
+        dondur r
+    son
+    r1: b64, r2: b64 = cift_uret(0x5A)
+    eger r1 != (0x1122334455667788 # 0x5A) veya r2 != (0x090A0B0C0D0E0F10 + 0x5A)
+        dondur 50
+    son
+    dondur test_rodata_ve_bel()
+son

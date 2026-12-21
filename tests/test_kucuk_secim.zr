@@ -1,0 +1,111 @@
+fonk b64 carp_test(x: b64)
+    a: b64 = x * 7
+    b: b64 = x * -5
+    c: b64 = x * 1000
+    d: b64 = x * -100000
+    e: b64 = x * 127
+    f: b64 = x * -128
+    g: b64 = x * 128
+    dondur x + a + b + c + d + e + f + g
+son
+
+fonk b64 lea_baski(x: b64)
+    r0: b64 = x + 1
+    r1: b64 = x + 2
+    r2: b64 = x + 3
+    r3: b64 = x + 5
+    r4: b64 = x + 7
+    r5: b64 = x + 11
+    r6: b64 = x + 13
+    r7: b64 = x + 17
+    r8: b64 = x + 19
+    r9: b64 = x + 23
+    ra: b64 = x + 29
+    rb: b64 = x + 31
+    s0: b64 = r0 + r1
+    s1: b64 = r2 + r3
+    s2: b64 = r4 + r5
+    s3: b64 = r6 + r7
+    s4: b64 = r8 + r9
+    s5: b64 = ra + rb
+    s6: b64 = r0 + r0
+    s7: b64 = r5 + r5
+    s8: b64 = ra + r2
+    s9: b64 = r2 + ra
+    dondur r0 + r1 + r2 + r3 + r4 + r5 + r6 + r7 + r8 + r9 + ra + rb + s0 + s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + s9
+son
+
+fonk b64 udiv_umod_pow2(x: b64)
+    pw31: b64 = b64(1) // 31
+    pw32: b64 = b64(1) // 32
+    pw63: b64 = b64(1) // 63
+    t1: b64 = u(x) / 1
+    t2: b64 = u(x) / 2
+    t3: b64 = u(x) / 8
+    t4: b64 = u(x) / 65536
+    t5: b64 = u(x) / pw31
+    t6: b64 = u(x) / pw32
+    t7: b64 = u(x) / pw63
+    m1: b64 = u(x) ; 1
+    m2: b64 = u(x) ; 2
+    m3: b64 = u(x) ; 8
+    m4: b64 = u(x) ; 65536
+    m5: b64 = u(x) ; pw31
+    m6: b64 = u(x) ; pw32
+    k1: b64 = u(100) / 8
+    k2: b64 = u(100) ; 8
+    dondur t1 # t2 # t3 # t4 # t5 # t6 # t7 # m1 # m2 # m3 # m4 # m5 # m6 # k1 # k2
+son
+
+fonk b64 udiv_karisik(x: b64)
+    dondur (u(x) / 3) # (u(x) ; 7) # (u(x) / 16) # (u(x) ; 16)
+son
+
+fonk b64 sifir_test(x: b64)
+    s: b64 = 0
+    eger i(x) < 0
+        s = s + 1
+    son
+    eger i(x) >= 0
+        s = s + 2
+    son
+    eger i(x) <= 0
+        s = s + 4
+    son
+    eger i(x) > 0
+        s = s + 8
+    son
+    eger x == 0
+        s = s + 16
+    son
+    eger x != 0
+        s = s + 32
+    son
+    eger u(x) > 0
+        s = s + 64
+    son
+    eger u(x) == 0
+        s = s + 128
+    son
+    dondur s
+son
+
+fonk b32 ana()
+    c1: b64 = carp_test(13)
+    c2: b64 = carp_test(0 - 7)
+    l1: b64 = lea_baski(5)
+    u1: b64 = udiv_umod_pow2(987654321012345)
+    u2: b64 = udiv_umod_pow2(0 - 5)
+    u3: b64 = udiv_karisik(1234567)
+    z1: b64 = sifir_test(0)
+    z2: b64 = sifir_test(9)
+    z3: b64 = sifir_test(0 - 9)
+    h: b64 = c1 # c2 # l1 # u1 # u2 # u3 # (z1 // 16) # (z2 // 8) # z3
+    eger z1 != 150 veya z2 != 106 veya z3 != 101
+        dondur 2
+    son
+    eger c1 != 13 * (1 + 7 - 5 + 1000 - 100000 + 127 - 128 + 128)
+        dondur 3
+    son
+    dondur b32(h @ 255)
+son

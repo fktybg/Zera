@@ -171,24 +171,24 @@ fonk b32 mod_disp(t: *Tampon, reg: b8, base: b8, disp: b64)
     b_alt: b8 = base @ 7
     r_alt: b8 = reg @ 7
     sd = i(disp)
-    eger base == Kayit.RSP
+    eger b_alt == 4
         eger sd == 0
-            mrm(t, 0, r_alt, b_alt)
+            mrm(t, 0, r_alt, 4)
             yaz_b8(t, 36)
             dondur 0
         son
         eger i(disp) >= -128 ve i(disp) <= 127
-            mrm(t, 1, r_alt, b_alt)
+            mrm(t, 1, r_alt, 4)
             yaz_b8(t, 36)
             yaz_b8(t, b8(disp @ 255))
             dondur 0
         son
-        mrm(t, 2, r_alt, b_alt)
+        mrm(t, 2, r_alt, 4)
         yaz_b8(t, 36)
         yaz_b32(t, b32(disp))
         dondur 0
     son
-    eger sd == 0 ve base != Kayit.RBP
+    eger sd == 0 ve b_alt != 5
         mrm(t, 0, r_alt, b_alt)
         dondur 0
     son
@@ -334,7 +334,6 @@ umumi fonk b64 enc_ldg(t: *Tampon, bayt: b8, d: b8)
         yaz_b8(t, 182)
     yoksa
         eger bayt == 2
-            yaz_b8(t, 102)
             rex(t, 0, u(d) \\ 3, 0, 0, 0)
             yaz_b8(t, 15)
             yaz_b8(t, 183)
@@ -598,6 +597,21 @@ umumi fonk b32 enc_imul_i(t: *Tampon, r: b8, imm: b32)
     dondur 0
 son
 
+-- 3-islenenli 64-bit carpma: d = s * imm (imm8/imm32 isaret uzatmali)
+umumi fonk b32 carp_yys(t: *Tampon, d: b8, s: b8, imm: b64)
+    rex(t, 1, u(d) \\ 3, u(s) \\ 3, 0, 0)
+    eger i(imm) >= -128 ve i(imm) <= 127
+        yaz_b8(t, 107)
+        mrm(t, 3, d @ 7, s @ 7)
+        yaz_b8(t, b8(imm @ 255))
+    yoksa
+        yaz_b8(t, 105)
+        mrm(t, 3, d @ 7, s @ 7)
+        yaz_b32(t, b32(imm))
+    son
+    dondur 0
+son
+
 umumi fonk b32 enc_neg_r(t: *Tampon, r: b8)
     rex(t, 1, 0, u(r) \\ 3, 0, 0)
     yaz_b8(t, 247)
@@ -645,5 +659,208 @@ umumi fonk b32 enc_setcc_al(t: *Tampon, set_opc: b8)
     yaz_b8(t, 15)
     yaz_b8(t, set_opc)
     yaz_b8(t, 192)
+    dondur 0
+son
+
+-- ---------------- SIB ve Linear Scan IR Kodlayicilar ----------------
+
+fonk b8 scale_kod(scale: b8)
+    eger scale == 2
+        dondur 1
+    son
+    eger scale == 4
+        dondur 2
+    son
+    eger scale == 8
+        dondur 3
+    son
+    dondur 0
+son
+
+-- [base + idx*scale + disp] (idx != RSP; R12 gecerlidir)
+fonk b32 mod_sib_disp(t: *Tampon, reg: b8, base: b8, idx: b8, scale: b8, disp: b64)
+    b_alt: b8 = base @ 7
+    i_alt: b8 = idx @ 7
+    r_alt: b8 = reg @ 7
+    ss: b8 = scale_kod(scale)
+    sib: b8 = (ss // 6) \ (i_alt // 3) \ b_alt
+    sd = i(disp)
+    eger sd == 0 ve b_alt != 5
+        mrm(t, 0, r_alt, 4)
+        yaz_b8(t, sib)
+        dondur 0
+    son
+    eger i(disp) >= -128 ve i(disp) <= 127
+        mrm(t, 1, r_alt, 4)
+        yaz_b8(t, sib)
+        yaz_b8(t, b8(disp @ 255))
+        dondur 0
+    son
+    mrm(t, 2, r_alt, 4)
+    yaz_b8(t, sib)
+    yaz_b32(t, b32(disp))
+    dondur 0
+son
+
+-- Sifir uzatmali SIB yukleme: d = [b + idx*scale + dp]
+umumi fonk b32 enc_ldzx_sib(t: *Tampon, bayt: b8, d: b8, b: b8, idx: b8, scale: b8, dp: b64)
+    eger bayt == 1
+        rex(t, 0, u(d) \\ 3, u(b) \\ 3, 0, u(idx) \\ 3)
+        yaz_b8(t, 15)
+        yaz_b8(t, 182)
+        mod_sib_disp(t, d, b, idx, scale, dp)
+        dondur 0
+    son
+    eger bayt == 2
+        rex(t, 0, u(d) \\ 3, u(b) \\ 3, 0, u(idx) \\ 3)
+        yaz_b8(t, 15)
+        yaz_b8(t, 183)
+        mod_sib_disp(t, d, b, idx, scale, dp)
+        dondur 0
+    son
+    eger bayt == 4
+        rex(t, 0, u(d) \\ 3, u(b) \\ 3, 0, u(idx) \\ 3)
+        yaz_b8(t, 139)
+        mod_sib_disp(t, d, b, idx, scale, dp)
+        dondur 0
+    son
+    rex(t, 1, u(d) \\ 3, u(b) \\ 3, 0, u(idx) \\ 3)
+    yaz_b8(t, 139)
+    mod_sib_disp(t, d, b, idx, scale, dp)
+    dondur 0
+son
+
+-- SIB yazma: [b + idx*scale + dp] = s
+umumi fonk b32 enc_str_sib(t: *Tampon, bayt: b8, b: b8, idx: b8, scale: b8, dp: b64, s: b8)
+    eger bayt == 2
+        yaz_b8(t, 102)
+    son
+    w: b8 = 0
+    eger bayt == 8
+        w = 1
+    son
+    zorla: b8 = 0
+    eger bayt == 1 ve u(s) >= 4 ve u(s) <= 7
+        zorla = 1
+    son
+    rex(t, w, u(s) \\ 3, u(b) \\ 3, zorla, u(idx) \\ 3)
+    eger bayt == 1
+        yaz_b8(t, 136)
+    yoksa
+        yaz_b8(t, 137)
+    son
+    mod_sib_disp(t, s, b, idx, scale, dp)
+    dondur 0
+son
+
+-- SIB sabit yazma: [b + idx*scale + dp] = imm
+umumi fonk b32 enc_str_sib_i(t: *Tampon, bayt: b8, b: b8, idx: b8, scale: b8, dp: b64, imm: b64)
+    eger bayt == 1
+        rex(t, 0, 0, u(b) \\ 3, 0, u(idx) \\ 3)
+        yaz_b8(t, 198)
+        mod_sib_disp(t, 0, b, idx, scale, dp)
+        yaz_b8(t, b8(imm @ 255))
+        dondur 0
+    son
+    eger bayt == 2
+        yaz_b8(t, 102)
+        rex(t, 0, 0, u(b) \\ 3, 0, u(idx) \\ 3)
+        yaz_b8(t, 199)
+        mod_sib_disp(t, 0, b, idx, scale, dp)
+        yaz_b16(t, b16(imm @ 65535))
+        dondur 0
+    son
+    w: b8 = 0
+    eger bayt == 8
+        w = 1
+    son
+    rex(t, w, 0, u(b) \\ 3, 0, u(idx) \\ 3)
+    yaz_b8(t, 199)
+    mod_sib_disp(t, 0, b, idx, scale, dp)
+    yaz_b32(t, b32(imm))
+    dondur 0
+son
+
+-- d = b + idx*scale + dp
+umumi fonk b32 enc_lea_sib(t: *Tampon, d: b8, b: b8, idx: b8, scale: b8, dp: b64)
+    rex(t, 1, u(d) \\ 3, u(b) \\ 3, 0, u(idx) \\ 3)
+    yaz_b8(t, 141)
+    mod_sib_disp(t, d, b, idx, scale, dp)
+    dondur 0
+son
+
+-- 32-bit ALU reg-reg: add=1, or=9, and=33, sub=41, xor=49, cmp=57
+umumi fonk b32 enc_alu32_rr(t: *Tampon, opc: b8, d: b8, s: b8)
+    rex(t, 0, u(s) \\ 3, u(d) \\ 3, 0, 0)
+    yaz_b8(t, opc)
+    mrm(t, 3, s @ 7, d @ 7)
+    dondur 0
+son
+
+-- 32-bit imul reg-reg: d = d * s
+umumi fonk b32 enc_imul32_rr(t: *Tampon, d: b8, s: b8)
+    rex(t, 0, u(d) \\ 3, u(s) \\ 3, 0, 0)
+    yaz_b8(t, 15)
+    yaz_b8(t, 175)
+    mrm(t, 3, d @ 7, s @ 7)
+    dondur 0
+son
+
+-- 64-bit ALU imm8 (0x83, sign-extend): add=0, or=1, and=4, sub=5, xor=6, cmp=7
+umumi fonk b32 enc_alu_i8(t: *Tampon, subop: b8, r: b8, imm: b8)
+    rex(t, 1, 0, u(r) \\ 3, 0, 0)
+    yaz_b8(t, 131)
+    mrm(t, 3, subop, r @ 7)
+    yaz_b8(t, imm)
+    dondur 0
+son
+
+-- 64-bit sabit kaydirma imm8 (0xC1): shl=4, shr=5, sar=7
+umumi fonk b32 enc_shift_i8(t: *Tampon, subop: b8, r: b8, imm: b8)
+    rex(t, 1, 0, u(r) \\ 3, 0, 0)
+    yaz_b8(t, 193)
+    mrm(t, 3, subop, r @ 7)
+    yaz_b8(t, imm @ 63)
+    dondur 0
+son
+
+-- d op= [b + idx*scale + dp] (bayt=4/8; opc: add=3, or=11, and=35, sub=43, xor=51, cmp=59)
+umumi fonk b32 enc_alu_rm_sib(t: *Tampon, bayt: b8, opc: b8, d: b8, b: b8, idx: b8, scale: b8, dp: b64)
+    w: b8 = 0
+    eger bayt == 8
+        w = 1
+    son
+    rex(t, w, u(d) \\ 3, u(b) \\ 3, 0, u(idx) \\ 3)
+    yaz_b8(t, opc)
+    mod_sib_disp(t, d, b, idx, scale, dp)
+    dondur 0
+son
+
+-- [b + idx*scale + dp] op= s (bayt=4/8; opc: add=1, or=9, and=33, sub=41, xor=49, cmp=57)
+umumi fonk b32 enc_alu_mr_sib(t: *Tampon, bayt: b8, opc: b8, b: b8, idx: b8, scale: b8, dp: b64, s: b8)
+    w: b8 = 0
+    eger bayt == 8
+        w = 1
+    son
+    rex(t, w, u(s) \\ 3, u(b) \\ 3, 0, u(idx) \\ 3)
+    yaz_b8(t, opc)
+    mod_sib_disp(t, s, b, idx, scale, dp)
+    dondur 0
+son
+
+-- 64-bit kosullu tasima (cmovs=72, cmovl=76, cmovge=77, cmove=68, cmovne=69)
+umumi fonk b32 enc_cmovcc_rr(t: *Tampon, cmov_opc: b8, d: b8, s: b8)
+    rex(t, 1, u(d) \\ 3, u(s) \\ 3, 0, 0)
+    yaz_b8(t, 15)
+    yaz_b8(t, cmov_opc)
+    mrm(t, 3, d @ 7, s @ 7)
+    dondur 0
+son
+
+-- 64-bit test a, b
+umumi fonk b32 enc_test_rr(t: *Tampon, a: b8, b: b8)
+    rex(t, 1, u(b) \\ 3, u(a) \\ 3, 0, 0)
+    yaz_b8(t, 133)
+    mrm(t, 3, b @ 7, a @ 7)
     dondur 0
 son

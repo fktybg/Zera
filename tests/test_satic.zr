@@ -1,0 +1,100 @@
+umumi satic fonk b64 kare(x: b64)
+    dondur x * x
+son
+
+satic fonk b64 kup_arti(x: b64)
+    dondur kare(x) * x + kare(2)
+son
+
+satic fonk b64 sec_deger(x: b64)
+    eger x == 0
+        dondur 11
+    son
+    eger i(x) < 0
+        dondur 0 - x
+    son
+    dondur x + 5
+son
+
+satic fonk b64 raf_test(x: b64)
+    a: b64 = x + 3
+    p: *b64 = adres(a)
+    p[0] = p[0] * 2
+    dondur a
+son
+
+satic fonk (b64, b64) ikili_bol_kalan(a: b64, b: b64)
+    dondur u(a) / u(b), u(a) ; u(b)
+son
+
+mahrem satic_yok fonk b64 asla_acma(x: b64)
+    dondur x * 3 + 7
+son
+
+satic fonk b64 dis_cagiran(x: b64)
+    dondur asla_acma(x + 1) + 1
+son
+
+fonk b64 kucuk_yaprak(x: b64)
+    dondur x * 2 + 1
+son
+
+satic fonk b64 sifir_arg()
+    dondur 42
+son
+
+satic fonk b64 fak(n: b64)
+    eger u(n) <= 1
+        dondur 1
+    son
+    dondur n * fak(n - 1)
+son
+
+satic fonk b64 cift_mi(n: b64)
+    eger n == 0
+        dondur 1
+    son
+    dondur tek_mi(n - 1)
+son
+
+satic fonk b64 tek_mi(n: b64)
+    eger n == 0
+        dondur 0
+    son
+    dondur cift_mi(n - 1)
+son
+
+fonk b32 ana()
+    y: b64 = 10
+    py: *b64 = adres(y)
+    r1: b64 = raf_test(4)
+    r2: b64 = raf_test(py[0])
+    eger r1 != 14 veya r2 != 26 veya y != 10
+        dondur 1
+    son
+    eger kare(5) != 25 veya kup_arti(3) != 31
+        dondur 2
+    son
+    eger sec_deger(0) != 11 veya sec_deger(0 - 9) != 9 veya sec_deger(6) != 11
+        dondur 3
+    son
+    q: b64 = 0
+    rm: b64 = 0
+    q, rm = ikili_bol_kalan(17, 5)
+    eger q != 3 veya rm != 2
+        dondur 4
+    son
+    eger asla_acma(4) != 19 veya dis_cagiran(4) != 23
+        dondur 5
+    son
+    eger kucuk_yaprak(8) != 17 veya sifir_arg() != 42
+        dondur 6
+    son
+    eger fak(6) != 720
+        dondur 7
+    son
+    eger cift_mi(8) != 1 veya cift_mi(7) != 0 veya tek_mi(9) != 1
+        dondur 8
+    son
+    dondur 0
+son
